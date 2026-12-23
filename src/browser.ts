@@ -1,10 +1,10 @@
 import { chromium } from "playwright-core";
 import { auditHtml } from "./engine.js";
-import type { AuditReport, Issue } from "./types.js";
+import type { AuditOptions, AuditReport, Issue } from "./types.js";
 
 /** Real-browser audit: renders the page, then physically tabs through it,
  *  recording focus sequence and whether each stop shows a visible indicator. */
-export async function auditUrlBrowser(url: string): Promise<AuditReport> {
+export async function auditUrlBrowser(url: string, _opts: AuditOptions = {}): Promise<AuditReport> {
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });

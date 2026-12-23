@@ -13,4 +13,16 @@ export interface AuditReport {
   summary: Record<Severity, number> & { total: number };
   issues: Issue[]; tabOrder: TabStop[];
   structure: { headings: { level: number; text: string }[]; landmarks: string[] };
+  /** Honest limits of this run: what was not measured, or why browser mode was not used. */
+  notes: string[];
+}
+export interface AuditOptions {
+  /** auto = browser when Chromium is available, else DOM. browser = fail if unavailable. */
+  mode?: "auto" | "dom" | "browser";
+  /** false = refuse loopback/private/link-local addresses, including via redirects (hosted server). Default true. */
+  allowPrivateNetwork?: boolean;
+}
+export interface HtmlAuditOptions {
+  /** axe results already collected in a real browser; skips the jsdom axe run. */
+  axeIssues?: Issue[];
 }

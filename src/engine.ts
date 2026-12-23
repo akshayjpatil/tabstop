@@ -1,6 +1,6 @@
 import { JSDOM } from "jsdom";
 import axe from "axe-core";
-import type { AuditReport, Issue, Severity, TabStop } from "./types.js";
+import type { AuditOptions, AuditReport, HtmlAuditOptions, Issue, Severity, TabStop } from "./types.js";
 
 export const VERSION = "0.1.0";
 const sev = (impact?: string | null): Severity =>
@@ -96,14 +96,21 @@ function structuralChecks(doc: Document): Issue[] {
   return issues;
 }
 
+export const AXE_OPTIONS = {
+  runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
+  resultTypes: ["violations"],
+};
+
 async function axeChecks(dom: JSDOM): Promise<Issue[]> {
   const { window } = dom;
   // axe-core runs inside the jsdom window.
   (window as any).eval(axe.source);
-  const results = await (window as any).axe.run(window.document, {
-    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
-    resultTypes: ["violations"],
-  });
+  const results = await (window as any).axe.run(window.document, AXE_OPTIONS);
+  return axeToIssues(results);
+}
+
+/** Convert raw axe results (from jsdom or a real page) to tabstop issues. */
+export function axeToIssues(results: any): Issue[] {
   const issues: Issue[] = []; let n = 0;
   for (const v of results.violations) {
     const wcagTag = v.tags.find((t: string) => /^wcag\d+$/.test(t));
@@ -118,30 +125,35 @@ async function axeChecks(dom: JSDOM): Promise<Issue[]> {
   return issues;
 }
 
-export async function auditHtml(html: string, target = "inline-html", url?: string): Promise<AuditReport> {
+export function scoreIssues(issues: Issue[]): Pick<AuditReport, "score" | "summary"> {
+  const summary = { critical: 0, serious: 0, moderate: 0, minor: 0, total: issues.length };
+  issues.forEach(i => summary[i.severity]++);
+  const score = Math.max(0, 100 - summary.critical * 15 - summary.serious * 8 - summary.moderate * 4 - summary.minor);
+  return { score, summary };
+}
+
+export async function auditHtml(html: string, target = "inline-html", url?: string, opts: HtmlAuditOptions = {}): Promise<AuditReport> {
   const dom = new JSDOM(html, { url: url || "https://example.invalid/", runScripts: "outside-only", pretendToBeVisual: true });
   const doc = dom.window.document;
-  const [axeIssues] = await Promise.all([axeChecks(dom).catch(() => [] as Issue[])]);
+  const axeIssues = opts.axeIssues ?? await axeChecks(dom);
   // De-dupe: drop tabstop structural dupes that axe already covers for same selector+family.
   const axeKeys = new Set(axeIssues.map(i => `${i.rule}|${i.selector}`));
   const family: Record<string, string> = { "image-alt": "image-alt", "html-lang": "html-has-lang", "document-title": "document-title", "form-label": "label", "accessible-name": "button-name" };
   const structural = structuralChecks(doc).filter(i => !(family[i.rule] && [...axeKeys].some(k => k.startsWith(family[i.rule] + "|"))));
   const issues = [...structural, ...axeIssues].sort((a, b) =>
     ({ critical: 0, serious: 1, moderate: 2, minor: 3 }[a.severity] - { critical: 0, serious: 1, moderate: 2, minor: 3 }[b.severity]));
-  const summary = { critical: 0, serious: 0, moderate: 0, minor: 0, total: issues.length };
-  issues.forEach(i => summary[i.severity]++);
-  const score = Math.max(0, 100 - summary.critical * 15 - summary.serious * 8 - summary.moderate * 4 - summary.minor * 1);
+  const { score, summary } = scoreIssues(issues);
   return { tool: "tabstop", version: VERSION, target, mode: "dom", timestamp: new Date().toISOString(),
-    score, summary, issues, tabOrder: computeTabOrder(doc),
+    score, summary, issues, notes: [], tabOrder: computeTabOrder(doc),
     structure: { headings: [...doc.querySelectorAll("h1,h2,h3,h4,h5,h6")].map(h => ({ level: parseInt(h.tagName[1]), text: h.textContent?.trim().slice(0, 80) || "" })),
       landmarks: [...doc.querySelectorAll('main,nav,header,footer,aside,[role="main"],[role="navigation"],[role="banner"],[role="contentinfo"],[role="complementary"],[role="search"]')].map(e => e.getAttribute("role") || e.tagName.toLowerCase()) } };
 }
 
-export async function auditUrl(url: string): Promise<AuditReport> {
+export async function auditUrl(url: string, opts: AuditOptions = {}): Promise<AuditReport> {
   // Prefer the real-browser adapter (keyboard walkthrough); fall back to fetch+DOM.
   try {
     const { auditUrlBrowser } = await import("./browser.js");
-    return await auditUrlBrowser(url);
+    return await auditUrlBrowser(url, opts);
   } catch { /* fall through */ }
   const res = await fetch(url, { headers: { "user-agent": "tabstop/0.1 (+https://github.com/akshayjpatil/tabstop)" }, redirect: "follow" });
   if (!res.ok) throw new Error(`Fetch failed: ${res.status} ${res.statusText} for ${url}`);
