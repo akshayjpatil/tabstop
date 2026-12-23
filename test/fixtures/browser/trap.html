@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Trap</title>
+<style>
+a, button, input { display: inline-block; min-height: 30px; min-width: 30px; margin: 4px }
+</style></head>
+<body><main><h1>Trap</h1>
+<a href="#a">Before</a>
+<div id="widget"><button id="t1">One</button><button id="t2">Two</button></div>
+<a id="after" href="#b">After</a>
+<div id="mouse" onclick="go()">Mouse only</div>
+<script>
+const t1 = document.getElementById("t1"), t2 = document.getElementById("t2");
+document.getElementById("widget").addEventListener("keydown", e => {
+  if (e.key === "Tab") { e.preventDefault(); (document.activeElement === t1 ? t2 : t1).focus(); }
+});
+</script>
+</main></body></html>

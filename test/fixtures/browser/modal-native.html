@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Native modal</title>
+<style>
+a, button, input { display: inline-block; min-height: 30px; min-width: 30px; margin: 4px }
+</style></head>
+<body><main><h1>Native modal</h1>
+<a href="#behind">Behind</a><div id="card" onclick="x()" style="cursor:pointer;position:absolute;top:0;left:0">Card behind</div>
+<dialog id="d" aria-label="Notice"><button id="m1">OK</button><button id="m2">Cancel</button></dialog>
+<script>document.getElementById("d").showModal();</script>
+</main></body></html>
