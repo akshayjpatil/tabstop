@@ -14,7 +14,9 @@ const CALL_TIMEOUT = 5_000;
 /** For helpers that visit every element. They stop themselves after SCAN_BUDGET, so this is only a backstop. */
 const SCAN_TIMEOUT = 20_000;
 const WALK_BUDGET = 40_000;
-const RUN_TIMEOUT = 120_000;
+const MOUSE_ONLY_RESERVE = 20_000;
+/** Below the 130 s the MCP server allows a job, so that starting and closing the browser still fit. */
+const RUN_TIMEOUT = 110_000;
 const MAX_STOPS = 200;
 const MAX_ISSUES_PER_RULE = 50;
 const MAX_LISTENERS = 3000;
@@ -163,13 +165,16 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
       (isField ? "" : clean($(el as HTMLElement).innerText) || clean($(el).querySelector("img[alt]")?.getAttribute("alt"))) ||
       clean($(el).getAttribute("alt")) || clean($(el).getAttribute("title"));
   }
-  /** Removes field contents that a label computation may have embedded in a name. */
+  /** Takes the contents of fields out of a name Chromium computed. It puts the value of any other field inside a label
+   *  into the name, as words of its own, but never the field's own value, unless aria-labelledby points back at it. */
   function withoutFieldValues(el: Element, name: string): string {
-    const scopes = [el, ...($(el as HTMLInputElement).labels ?? [])];
-    const own = $(el).matches(TEXT_ENTRY) ? [el] : [];
-    for (const field of [...own, ...scopes.flatMap(s => [...s.querySelectorAll(TEXT_ENTRY)])]) {
-      const value = (field as HTMLInputElement).value;
-      if (value) name = name.split(value).join("");
+    if (clean(name) === simpleName(el)) return clean(name); // made of text alone, and that text may well equal a value
+    const own = $(el).id && ($(el).getAttribute("aria-labelledby") || "").split(/\s+/).includes($(el).id) ? [el] : [];
+    const inside = [el, ...($(el as HTMLInputElement).labels ?? [])].flatMap(s => [...s.querySelectorAll(TEXT_ENTRY)]).filter(f => f !== el);
+    for (const field of new Set([...own, ...inside])) {
+      const value = ((field as HTMLInputElement).value || "").replace(/\s+/g, " ").trim();
+      const padded = ` ${name} `.replace(/\s+/g, " "), at = value ? padded.lastIndexOf(` ${value} `) : -1;
+      if (at >= 0) name = padded.slice(0, at) + padded.slice(at + value.length + 1);
     }
     return clean(name);
   }
@@ -259,7 +264,7 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
     const cs = getComputedStyle(el);
     const r = $(el).getBoundingClientRect();
     return {
-      tag: $(el).localName, role: $(el).getAttribute("role"), name: withoutFieldValues(el, simpleName(el)), tabindex: tabindexOf(el), html: startTag(el),
+      tag: $(el).localName, role: $(el).getAttribute("role"), name: simpleName(el), tabindex: tabindexOf(el), html: startTag(el),
       hint: ["href", "name"].filter(a => $(el).getAttribute(a)).map(a => `${a}=${$(el).getAttribute(a)!.slice(0, 200)}`)[0],
       measurable: !isSentinel(el) && !isClosedHost(el) && $(el).localName !== "iframe" &&
         // A focused region larger than the viewport may have its outline out of view on every side.
@@ -583,9 +588,12 @@ interface Rect { x: number; y: number; width: number; height: number }
 // Small utilities
 // ---------------------------------------------------------------------------
 
+class TimedOut extends Error {
+  constructor(readonly what: string, ms: number) { super(`${what} timed out after ${Math.round(ms / 1000)}s`); }
+}
 function withTimeout<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
   let timer: NodeJS.Timeout;
-  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} timed out after ${Math.round(ms / 1000)}s`)), ms); });
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new TimedOut(what, ms)), ms); });
   work.catch(() => {}); // the loser of the race must not become an unhandled rejection
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
@@ -598,8 +606,12 @@ function call<K extends keyof Helpers>(frame: Frame, name: K, ...args: Parameter
   return withTimeout(work, SCANS.has(name) ? SCAN_TIMEOUT : CALL_TIMEOUT, `Page script (${name})`);
 }
 
-/** Decodes the 8-bit RGB(A) PNGs Chromium produces. */
-function decodePng(png: Buffer): { width: number; height: number; channels: number; data: Buffer } {
+interface Pixels { width: number; height: number; channels: number; data: Buffer }
+const decoded = new WeakMap<Buffer, Pixels>();
+/** Decodes the 8-bit RGB(A) PNGs Chromium produces. A shot is often compared more than once, so the result is kept with it. */
+function decodePng(png: Buffer): Pixels {
+  const known = decoded.get(png);
+  if (known) return known;
   const width = png.readUInt32BE(16), height = png.readUInt32BE(20), channels = png[25] === 6 ? 4 : 3;
   if (png[24] !== 8 || (png[25] !== 2 && png[25] !== 6) || png[28] !== 0) throw new Error("Unsupported PNG format");
   const idat: Buffer[] = [];
@@ -619,25 +631,36 @@ function decodePng(png: Buffer): { width: number; height: number; channels: numb
       data[at] = raw[y * (stride + 1) + 1 + x] + predicted;
     }
   }
-  return { width, height, channels, data };
+  const pixels = { width, height, channels, data };
+  decoded.set(png, pixels);
+  return pixels;
 }
 
-/** Counts pixels that differ by an amount a person could see between the focused and unfocused shots.
- *  Pixels that also differ between the two unfocused shots are moving on their own (video, canvas) and count as noise. */
-function compareShots(focused: Buffer, unfocused: Buffer, unfocusedAgain: Buffer): { changed: boolean; noisy: boolean } {
-  if (focused.equals(unfocused)) return { changed: false, noisy: !unfocused.equals(unfocusedAgain) };
-  const [a, b, c] = [focused, unfocused, unfocusedAgain].map(decodePng);
-  if (a.width !== b.width || a.height !== b.height || c.width !== b.width || c.height !== b.height) return { changed: false, noisy: true };
+const TILE = 16;
+
+/** Compares shots taken with focus, twice without it, and with it again. Without a second one of either kind, less is known. Counts pixels that differ by an amount a person could see.
+ *  Only a change that comes and goes with focus is an indicator; one that does not come back (`stuck`) may be the page moving on
+ *  its own, and pixels that differ between two shots in the same state certainly are (`noisy`). `later` is one more shot with focus,
+ *  after a pause: whatever moved during it is left out, along with its surroundings. */
+function compareShots(focused: Buffer, blurred: Buffer, blurredAgain: Buffer, refocused?: Buffer, later?: Buffer): { changed: boolean; stuck: boolean; noisy: boolean } {
+  if (focused.equals(blurred)) return { changed: false, stuck: false, noisy: !blurred.equals(blurredAgain) };
+  const shots = [focused, blurred, blurredAgain, refocused, later].map(b => b && decodePng(b));
+  const [a, b, c] = shots as NonNullable<(typeof shots)[number]>[], [, , , d, e] = shots;
+  if (shots.some(s => s && (s.width !== a.width || s.height !== a.height))) return { changed: false, stuck: false, noisy: true };
   const differs = (p: typeof a, q: typeof a, i: number) => {
     for (let ch = 0; ch < 3; ch++) if (Math.abs(p.data[i * p.channels + ch] - q.data[i * q.channels + ch]) >= 6) return true;
     return false;
   };
-  let changed = 0, noise = 0;
+  const columns = Math.ceil(a.width / TILE), tileOf = (i: number) => Math.floor(Math.floor(i / a.width) / TILE) * columns + Math.floor((i % a.width) / TILE);
+  const moving = new Set<number>(), changedAt: number[] = [], stuckAt: number[] = [];
+  let noise = 0;
   for (let i = 0; i < a.width * a.height; i++) {
-    if (differs(b, c, i)) noise++;
-    else if (differs(a, b, i)) changed++;
+    if (differs(b, c, i) || (d && e && differs(d, e, i))) { noise++; if (e) moving.add(tileOf(i)); }
+    else if (differs(a, b, i)) (!d || (differs(d, b, i) && !differs(a, d, i)) ? changedAt : stuckAt).push(tileOf(i));
   }
-  return { changed: changed >= 4, noisy: noise >= 4 };
+  const near = new Set([...moving].flatMap(t => [-2, -1, 0, 1, 2].flatMap(y => [-2, -1, 0, 1, 2].map(x => t + y * columns + x))));
+  const enough = (tiles: number[]) => tiles.filter(t => !near.has(t)).length >= 4;
+  return { changed: enough(changedAt), stuck: enough(stuckAt), noisy: noise >= 4 };
 }
 
 // ---------------------------------------------------------------------------
@@ -744,7 +767,7 @@ class KeyboardWalk {
   startsMidPage = false;
   private screenshotFailures = 0;
 
-  constructor(private page: Page, private cdp: CDPSession, private deadline: number) {}
+  constructor(private page: Page, private cdp: CDPSession) {}
 
   addIssue(rule: string, severity: Severity, wcag: string, message: string, selector: string, fix: string, html?: string, name?: string) {
     this.issues.push({ id: `kb-${++this.count}`, rule, severity, wcag, message, selector, fix, source: "tabstop", ...(html ? { html } : {}), ...(name ? { name } : {}) });
@@ -837,24 +860,35 @@ class KeyboardWalk {
     try {
       if (clip) {
         const focused = await this.shoot(clip);
-        const blurred = await call(frame, "mutedBlur", id);
-        const near = blurred ? compareShots(focused, await this.shoot(clip), await this.shoot(clip)) : null;
+        const blurred = await call(frame, "mutedBlur", id) ? await this.shoot(clip) : null;
         const restored = await call(frame, "mutedFocus", id);
+        const near = blurred && compareShots(focused, blurred, blurred, restored && !focused.equals(blurred) ? await this.shoot(clip) : undefined);
         if (near?.changed) return true;
         if (!restored) return null;
-        noisy = !!near?.noisy;
+        noisy = !!near && (near.noisy || near.stuck);
       }
       // Nothing changed next to the element. Before reporting that, let the page's own scripts react
       // to the blur and look at the whole viewport, which catches indicators drawn by script or elsewhere.
       const all = { x: 0, y: 0, ...VIEWPORT };
       const focused = await this.shoot(all);
       if (!await call(frame, "naturalBlur", id)) return null;
-      const anywhere = compareShots(focused, await this.shoot(all), await this.shoot(all));
+      const shots = [await this.shoot(all), await this.shoot(all)] as const;
       await call(frame, "naturalFocus", id);
       await call(frame, "settle");
-      if ((await this.readFocus())?.key !== focus.key) await call(frame, "mutedFocus", id);
+      const back = (await this.readFocus())?.key === focus.key || await call(frame, "mutedFocus", id);
+      let anywhere = compareShots(focused, ...shots);
+      if (anywhere.changed && back) {
+        // Something changed, perhaps a clock. See if it comes back with focus, then watch for what moves without any help.
+        const again = await this.shoot(all);
+        anywhere = compareShots(focused, ...shots, again);
+        const until = Date.now() + (anywhere.stuck ? 1100 : 400); // the longer one is enough for a clock that shows seconds
+        while ((anywhere.changed || anywhere.stuck) && Date.now() < until) {
+          await new Promise(r => setTimeout(r, 200));
+          anywhere = compareShots(focused, ...shots, again, await this.shoot(all));
+        }
+      }
       if (anywhere.changed) return true;
-      return noisy ? null : false; // movement next to the element could hide an indicator
+      return noisy || anywhere.stuck ? null : false; // movement next to the element could hide an indicator
     } catch {
       this.screenshotFailures++;
       await call(frame, "mutedFocus", id).catch(() => {});
@@ -937,7 +971,8 @@ class KeyboardWalk {
     return !!twin && !await call(twin.frame, "isConnected", twin.id);
   }
 
-  async run(): Promise<WalkEnd> {
+  /** No new stop is started after `deadline`. */
+  async run(deadline: number): Promise<WalkEnd> {
     const main = this.page.mainFrame();
     this.startsMidPage = await call(main, "startsMidPage");
     if (this.startsMidPage) this.notes.push("The page starts with focus (or a #fragment target) part-way through, so the tab order is listed from there and then wraps to the top.");
@@ -950,7 +985,7 @@ class KeyboardWalk {
         if (wasOutside) return "complete";
         wasOutside = true;
       } else if (!focus.seen) {
-        if (this.stops.length >= MAX_STOPS || Date.now() > this.deadline) {
+        if (this.stops.length >= MAX_STOPS || Date.now() > deadline) {
           this.notes.push(`The keyboard walk was capped after ${this.stops.length} tab stops; later controls were not walked.`);
           return "capped";
         }
@@ -990,7 +1025,7 @@ class KeyboardWalk {
         focus = result.next;
         continue;
       }
-      if (Date.now() > this.deadline + 5_000) { this.notes.push(`The keyboard walk ran out of time after ${this.stops.length} tab stops.`); return "capped"; }
+      if (Date.now() > deadline + 5_000) { this.notes.push(`The keyboard walk ran out of time after ${this.stops.length} tab stops.`); return "capped"; }
       focus = await this.press("Tab");
     }
   }
@@ -1096,22 +1131,37 @@ async function checkMouseOnly(walk: KeyboardWalk, frames: Frame[], complete: boo
   return checked;
 }
 
-async function auditPage(context: BrowserContext, url: string, guarded: boolean): Promise<AuditReport> {
+/** What there is to report so far. Set once the page's content has been audited, for a run that is cut short after that. */
+interface Progress { report?: () => AuditReport }
+
+async function auditPage(context: BrowserContext, url: string, guarded: boolean, runTimeoutMs: number, progress: Progress): Promise<AuditReport> {
+  const started = Date.now();
   const { page, assertAllowed } = await openPage(context, url, guarded);
   const main = page.mainFrame(), frames = await sameOriginFrames(page);
   const notes: string[] = [];
   const cdp = await context.newCDPSession(page);
   const { issues, structure } = await auditContent(page, cdp, frames, url, assertAllowed, notes);
 
-  const listened = await noteListeners(cdp).catch(() => false);
+  const walk = new KeyboardWalk(page, cdp);
+  let end: WalkEnd = "capped", mouseOnlyChecked = false;
+  const report = (extra: string[] = []): AuditReport => {
+    const all = [...notes];
+    const kept = limitPerRule(walk.issues, all);
+    if (walk.unmeasured) all.push(`Focus visibility could not be determined at ${walk.unmeasured} tab stop(s).`);
+    return { ...buildReport({ target: url, mode: "browser", issues: [...issues, ...kept],
+      tabOrder: walk.stops.map(({ key: _key, ...stop }) => stop), structure, notes: [...all, ...walk.notes, ...extra] }), walkEnd: end, startsMidPage: walk.startsMidPage, mouseOnlyChecked };
+  };
+  progress.report = () => report([`The audit ran out of time after ${walk.stops.length} tab stop(s), so this report is incomplete. ${end === "capped" ? "Later controls were not walked, and not" : "Not"} every control was checked for mouse-only access.`]);
+
+  const listened = await withTimeout(noteListeners(cdp), SCAN_TIMEOUT, "Reading click listeners").catch(() => false);
   if (!listened) notes.push("Not all click listeners could be read, so some mouse-only controls may be missing from this report.");
   const scanned = await Promise.all(frames.map(f => call(f, "collectCandidates").catch(() => false)));
   if (scanned.includes(false)) notes.push("The page is too large to look at every clickable element, so some mouse-only controls may be missing from this report.");
   const modals = await call(main, "noteModals").catch(() => []);
 
-  const walk = new KeyboardWalk(page, cdp, Date.now() + WALK_BUDGET);
-  let end: WalkEnd;
-  try { end = await walk.run(); }
+  // A slow page may have used up most of the run already. Leave time after the walk to look for mouse-only controls.
+  const walkUntil = Math.min(Date.now() + WALK_BUDGET, started + runTimeoutMs - Math.min(MOUSE_ONLY_RESERVE, runTimeoutMs / 5));
+  try { end = await walk.run(walkUntil); }
   catch (e) {
     if (page.isClosed()) throw e;
     // Typically a focus handler that navigated away, which discards everything on the page.
@@ -1119,7 +1169,7 @@ async function auditPage(context: BrowserContext, url: string, guarded: boolean)
     walk.notes.push(`The keyboard walk stopped after ${walk.stops.length} tab stop(s) because the page navigated or stopped responding. Later controls were not walked, and mouse-only controls were not checked.`);
   }
   const checked = end !== "lost" && await checkMouseOnly(walk, frames, end === "complete", notes);
-  const mouseOnlyChecked = checked && listened && !scanned.includes(false);
+  mouseOnlyChecked = checked && listened && !scanned.includes(false);
 
   if (walk.behindModal.length) walk.addIssue("modal-focus-escape", "moderate", "2.4.3 Focus Order",
     `A dialog marked aria-modal="true" is open, but Tab also reaches ${walk.behindModal.length} control(s) on the page behind it: ${walk.behindModal.slice(0, 3).join(", ")}${walk.behindModal.length > 3 ? ", …" : ""}.`,
@@ -1131,15 +1181,12 @@ async function auditPage(context: BrowserContext, url: string, guarded: boolean)
   }
   const foreign = page.frames().length - frames.length;
   if (foreign > 0) notes.push(`${foreign} cross-origin or script-disabled iframe(s) were tabbed through where possible, but not checked by axe-core or for mouse-only controls.`);
-  if (walk.unmeasured) notes.push(`Focus visibility could not be determined at ${walk.unmeasured} tab stop(s).`);
-
-  return { ...buildReport({ target: url, mode: "browser", issues: [...issues, ...limitPerRule(walk.issues, notes)],
-    tabOrder: walk.stops.map(({ key: _key, ...stop }) => stop), structure, notes: [...notes, ...walk.notes] }), walkEnd: end, startsMidPage: walk.startsMidPage, mouseOnlyChecked };
+  return report();
 }
 
 /** Real-browser audit: renders the page, runs axe-core in it, then physically tabs through it.
  *  Throws an Error with code "BROWSER_UNAVAILABLE" when no browser can be started. */
-export async function auditUrlBrowser(url: string, opts: AuditOptions = {}): Promise<AuditReport> {
+export async function auditUrlBrowser(url: string, opts: AuditOptions = {}, { runTimeoutMs = RUN_TIMEOUT } = {}): Promise<AuditReport> {
   const guarded = opts.allowPrivateNetwork === false;
   if (!(guarded ? /^https?:\/\//i : /^(https?|file):\/\//i).test(url)) throw new Error(`Only http(s) URLs${guarded ? "" : " and file: URLs"} can be audited: ${url}`);
   const playwright = await import("playwright-core").catch(() => null);
@@ -1151,7 +1198,10 @@ export async function auditUrlBrowser(url: string, opts: AuditOptions = {}): Pro
   try {
     browser = await launchBrowser(playwright.chromium, guard ? { proxy: { server: guard.url, bypass: "<-loopback>" }, args: GUARD_ARGS } : {});
     const context = await browser.newContext({ viewport: VIEWPORT, acceptDownloads: false, ...(guard ? { serviceWorkers: "block" as const } : {}) });
-    return await withTimeout(auditPage(context, url, guarded), RUN_TIMEOUT, `Browser audit of ${url}`);
+    const progress: Progress = {};
+    const what = `Browser audit of ${url}`;
+    return await withTimeout(auditPage(context, url, guarded, runTimeoutMs, progress), runTimeoutMs, what)
+      .catch(e => { if (e instanceof TimedOut && e.what === what && progress.report) return progress.report(); throw e; });
   } finally {
     if (browser) await withTimeout(browser.close(), 10_000, "Closing the browser").catch(() => {});
     await guard?.close().catch(() => {});

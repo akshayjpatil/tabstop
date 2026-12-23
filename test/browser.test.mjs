@@ -13,6 +13,9 @@ const page = (body, head = "") => `<!doctype html><html lang="en"><head><meta ch
 const element = (name, shadow) => `customElements.define("${name}", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = \`${shadow}\`; } });`;
 const rows = (n, row) => page(`<main><h1>Rows</h1>${Array.from({ length: n }, (_, i) => `<div>${row(i)}</div>`).join("")}</main>`);
 const BROKEN = "<h2>Drawer</h2><h5>Deep</h5><button></button><input><a href='/x'><i></i></a><img src='data:,'>";
+/** Links without a focus style, beside a clock that ticks every `ms`, and one link that has a style. */
+const clock = ms => page(`<main><h1>x</h1><div id="clock" style="position:fixed;right:20px;top:20px;font:60px monospace"></div>${Array.from({ length: 12 }, (_, i) => `<p><a href="/${i}">Link ${i}</a></p>`).join("")}
+  <p><a href="/ok" id="ok">Styled</a></p></main><script>let n = 100000; const tick = () => { clock.textContent = n += 7; }; tick(); setInterval(tick, ${ms});</script>`, "<style>a{outline:none} #ok:focus{outline:3px solid red}</style>");
 /** Pages small enough to read here. Served as /<key>. */
 const PAGES = {
   "hidden-by-link": page(`<div class="drawer">${BROKEN}</div><main><h1>Hi</h1></main>`, '<link rel="stylesheet" href="/drawer.css">'),
@@ -30,6 +33,15 @@ const PAGES = {
   "leaky-modal": page('<main><h1>x</h1><button id="behind">Behind</button></main><div id="d" role="dialog" aria-modal="true" aria-label="X" style="position:fixed;top:90px;background:#fff"><button>OK</button></div>'),
   "closed-drawer": page('<main><h1>x</h1><button>Open</button></main><div role="dialog" aria-modal="true" aria-label="X" style="position:fixed;top:0;width:200px;height:200px;transform:translateX(-300px)"><p>Closed</p></div>'),
   "placeholders": page('<main><h1>x</h1><input id="bad" placeholder="Name"><label>Mail <input placeholder="a@b.c"></label><input aria-label="City" placeholder="Pune"><input hidden placeholder="x"></main>'),
+  "own-values": page(`<main><h1>x</h1><label>Item 1 quantity <input value="1"></label><label>Address <input value="d"></label><label>Email <input value="Email"></label>
+    <label><input type="checkbox"> Remind me 1 day before, <input value="1" aria-label="Times"> times</label><label><input type="checkbox" aria-label="Plan 9"> <input value="9" aria-label="Seats"></label>
+    <label><input type="checkbox"> Code <input value="s3cret" aria-label="Code"></label><span id="pin">Pin</span><input id="self" value="4321" aria-labelledby="pin self"></main>`),
+  "clock-fast": clock(130), "clock-slow": clock(1000),
+  "far-indicator": page(`<main><h1>x</h1><button id="b">Go</button><div id="far" style="position:fixed;right:20px;bottom:20px;width:60px;height:60px"></div></main>
+    <script>b.onfocus = () => far.style.background = "red"; b.onblur = () => far.style.background = "";</script>`, "<style>button{outline:none}</style>"),
+  "once-only": page(`<main><h1>x</h1><button id="b">Go</button><div id="far" style="position:fixed;right:20px;bottom:20px;width:60px;height:60px"></div></main>
+    <script>onkeyup = () => far.style.background = "red"; b.onblur = () => far.style.background = "";</script>`, "<style>button{outline:none}</style>"),
+  "freezes": page(`<h2>No h1</h2><button id="one">One</button><button onfocus="for(;;);">Two</button>`),
   "small-targets": page('<main><h1>x</h1><div style="font-size:0"><button class="t" aria-label="A"></button><button class="t" aria-label="B"></button></div></main>', "<style>.t{width:14px;height:14px;padding:0;border:0}</style>"),
 };
 let server, origin, unavailable = null, requests = 0;
@@ -95,6 +107,32 @@ browserTest("draws no conclusion when something next to the control keeps moving
   assert.deepEqual(r.tabOrder.map(s => s.focusVisible), [null, false]);
   assert.deepEqual(of(r, "focus-visible"), ["#still"]);
   assert.match(r.notes.join(" "), /could not be determined at 1 /);
+});
+
+for (const speed of ["fast", "slow"]) browserTest(`a ${speed} clock elsewhere on the page does not pass for a focus indicator`, async () => {
+  const r = await audit(`clock-${speed}`);
+  assert.deepEqual(r.tabOrder.map(s => s.focusVisible), [...Array(12).fill(false), true]);
+});
+
+browserTest("an indicator drawn away from the control counts when it follows focus, and is left open when it does not come back", async () => {
+  assert.deepEqual((await audit("far-indicator")).tabOrder.map(s => s.focusVisible), [true]);
+  assert.deepEqual((await audit("once-only")).tabOrder.map(s => s.focusVisible), [null]);
+});
+
+browserTest("a field's name keeps text that matches its value, and still leaves out what other fields hold", async () => {
+  const r = await audit("own-values");
+  assert.deepEqual(r.tabOrder.map(s => s.name), ["Item 1 quantity", "Address", "Email", "Remind me 1 day before, times", "Times", "Plan 9", "Seats", "Code", "Code", "Pin"]);
+  assert.doesNotMatch(JSON.stringify(r), /s3cret|4321/);
+});
+
+browserTest("an audit that runs out of time reports what it had, and says so", async () => {
+  const r = await auditUrlBrowser(`${origin}/freezes`, {}, { runTimeoutMs: 5000 });
+  assert.ok(r.issues.some(i => i.rule === "heading-h1"), "content findings are kept");
+  assert.deepEqual(order(r), ["#one"]);
+  assert.deepEqual([r.walkEnd, r.mouseOnlyChecked], ["capped", false]);
+  assert.match(r.notes.join(" "), /ran out of time/);
+  // With nothing collected yet there is no report to give.
+  await assert.rejects(auditUrlBrowser(`${origin}/freezes`, {}, { runTimeoutMs: 20 }), /timed out/);
 });
 
 browserTest("recognises the wrap-around on a page that rebuilds its DOM on focus", async () => {
