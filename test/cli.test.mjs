@@ -88,3 +88,31 @@ test("local files are audited in dom mode; file: URLs are accepted", async () =>
   const r = await cli("audit", pathToFileURL(join(cwd, good)).href, "--json", "--mode", "auto");
   assert.equal(r.code, 0); assert.equal(JSON.parse(r.out).mode, "dom");
 });
+
+test("--fix refuses a file that is not UTF-8 and leaves it untouched; auditing honours its charset", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tabstop-"));
+  try {
+    const file = join(dir, "latin1.html");
+    const bytes = Buffer.from('<html><head><meta charset="iso-8859-1"><title>Café</title></head><body><h1>Café</h1><img src="x.png"></body></html>', "latin1");
+    await writeFile(file, bytes);
+    const r = await cli("audit", file, "--fix");
+    assert.equal(r.code, 2); assert.match(r.err, /not valid UTF-8/); assert.equal(r.out, "");
+    assert.deepEqual(await readFile(file), bytes);
+    assert.equal(JSON.parse((await cli("audit", file, "--json")).out).structure.headings[0].text, "Café");
+  } finally { await rm(dir, { recursive: true }); }
+});
+
+test("--fix changes only what it fixes: BOM, accents and CRLF survive", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tabstop-"));
+  try {
+    const file = join(dir, "bom.html");
+    const page = img => Buffer.from(`\ufeff<!doctype html>\r\n<html lang="fr"><head><title>Café</title></head>\r\n<body><main><h1>日本</h1>${img}</main></body></html>\r\n`);
+    await writeFile(file, page('<img src="x.png">'));
+    const r = await cli("audit", file, "--fix");
+    assert.match(r.err, /✓/);
+    const after = (await readFile(file, "utf8"));
+    assert.equal(after.lastIndexOf("\ufeff"), 0);
+    assert.equal(after.replace(/<img[^>]*>/, ""), page("").toString("utf8"));
+    assert.match(after, /<img[^>]*alt=""/);
+  } finally { await rm(dir, { recursive: true }); }
+});

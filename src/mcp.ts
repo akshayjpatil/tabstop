@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { VERSION } from "./engine.js";
-import { runInProcess, workerRunner, type RunJob } from "./jobs.js";
+import { runInProcess, isolatedRunner, type RunJob } from "./jobs.js";
 import { toMarkdown } from "./report.js";
 
 const KEYBOARD_RULES = new Set(["keyboard-trap", "keyboard-unreachable", "focus-obscured", "focus-visible", "positive-tabindex"]);
@@ -162,7 +162,7 @@ export async function startMcp(mode: "stdio" | "http", port = envInt("PORT", 808
   if (mode === "stdio") { await buildServer().connect(new StdioServerTransport()); return; }
 
   const allowPrivateNetwork = process.env.TABSTOP_ALLOW_PRIVATE_NETWORK === "1";
-  const run = workerRunner({
+  const run = isolatedRunner({
     max: envInt("TABSTOP_MAX_CONCURRENT_AUDITS", 2, 1, 100),
     timeoutMs: envInt("TABSTOP_AUDIT_TIMEOUT_MS", 130_000, 1000, 600_000),
   });

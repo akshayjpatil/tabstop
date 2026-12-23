@@ -59,7 +59,8 @@ function endToEnd(headers: http.IncomingHttpHeaders): http.OutgoingHttpHeaders {
   return Object.fromEntries(Object.entries(headers).filter(([k]) => !drop.has(k)));
 }
 
-function decode(body: Buffer, contentType: string): string {
+/** Bytes to text the way a browser would: BOM, then HTTP charset, then <meta charset>, then UTF-8. */
+export function decodeHtml(body: Buffer, contentType = ""): string {
   const label = body[0] === 0xff && body[1] === 0xfe ? "utf-16le" : body[0] === 0xfe && body[1] === 0xff ? "utf-16be"
     : body[0] === 0xef && body[1] === 0xbb && body[2] === 0xbf ? "utf-8"
     : /charset\s*=\s*["']?([^\s"';]+)/i.exec(contentType)?.[1]
@@ -141,7 +142,7 @@ export function createNetwork(deps: NetworkDeps = {}) {
         if (status < 200 || status > 299) { res.destroy(); throw new Error(`Fetch failed: ${status} ${res.statusMessage ?? ""} for ${current.href}`); }
         const type = res.headers["content-type"] ?? "";
         if (type && !/^\s*(text\/|application\/(xhtml\+)?xml)/i.test(type)) { res.destroy(); throw new Error(`Not an HTML page: ${current.href} is ${type}`); }
-        return { html: decode(await readBody(res), type), finalUrl: current.href };
+        return { html: decodeHtml(await readBody(res), type), finalUrl: current.href };
       }
       throw new Error(`Too many redirects (more than ${MAX_REDIRECTS}) for ${url}`);
     } catch (e) {

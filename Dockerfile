@@ -11,7 +11,7 @@ RUN npx tsc
 FROM node:24-slim
 # Chromium is what lets tabstop press Tab. Without it, audits fall back to DOM mode.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates chromium fonts-liberation \
+  && apt-get install -y --no-install-recommends ca-certificates chromium fonts-liberation tini \
   && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV NODE_ENV=production PORT=8080 TABSTOP_CHROMIUM_PATH=/usr/bin/chromium
@@ -26,4 +26,6 @@ COPY --from=build /app/dist ./dist
 USER node
 EXPOSE 8080
 HEALTHCHECK CMD node -e "fetch('http://localhost:'+(process.env.PORT||8080)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+# tini reaps the processes Chromium leaves behind when an audit is cancelled or times out.
+ENTRYPOINT ["tini", "--"]
 CMD ["node", "dist/cli.js", "mcp", "--http"]
