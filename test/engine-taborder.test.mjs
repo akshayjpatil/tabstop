@@ -29,7 +29,7 @@ test("field values are never used as names", async () => {
   const body = `<input type="password" value="hunter2"><input value="typed"><textarea>typed</textarea>
     <div contenteditable>typed</div><label>Repeat <input value="typed"> times</label><label>Bio<textarea>typed</textarea></label>`;
   const fromDoc = names(body);
-  const { tabOrder } = await auditHtml(`<body>${body}`, "t", undefined, { axeIssues: [] });
+  const { tabOrder } = await auditHtml(`<body>${body}`, "t");
   assert.deepEqual(tabOrder.map(t => t.name), fromDoc);
   assert.deepEqual(fromDoc, ["", "", "", "", "Repeat times", "Bio"]);
 });

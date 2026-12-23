@@ -7,6 +7,29 @@ import { auditUrlBrowser } from "../dist/browser.js";
 import * as net from "../dist/net.js";
 
 const FIXTURES = new URL("./fixtures/browser/", import.meta.url);
+
+const page = (body, head = "") => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Test page</title>${head}</head><body>${body}</body></html>`;
+const element = (name, shadow) => `customElements.define("${name}", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = \`${shadow}\`; } });`;
+const rows = (n, row) => page(`<main><h1>Rows</h1>${Array.from({ length: n }, (_, i) => `<div>${row(i)}</div>`).join("")}</main>`);
+const BROKEN = "<h2>Drawer</h2><h5>Deep</h5><button></button><input><a href='/x'><i></i></a><img src='data:,'>";
+/** Pages small enough to read here. Served as /<key>. */
+const PAGES = {
+  "hidden-by-link": page(`<div class="drawer">${BROKEN}</div><main><h1>Hi</h1></main>`, '<link rel="stylesheet" href="/drawer.css">'),
+  "hidden-by-script": page(`<div class="drawer">${BROKEN}</div><main><h1>Hi</h1></main><script>const s = document.createElement("style"); document.head.append(s); s.sheet.insertRule(".drawer{display:none}");</script>`),
+  "shadow-app": page(`<my-app></my-app><script>${element("my-app", '<main><h1>App</h1><my-title></my-title><h3>Third</h3><a href="/a">About us</a></main>')}${element("my-title", "<h2>Second</h2>")}</script>`),
+  "slots": page(`<main style="display:contents"><h1>Hi</h1><x-card><h3 slot="b">Third</h3><h2 slot="a">Second</h2></x-card> <a href="/a"><x-icon></x-icon></a> <button><x-label></x-label></button></main><script>
+    ${element("x-card", '<slot name="a"></slot><slot name="b"></slot>')}${element("x-icon", '<svg role="img" aria-label="Cart" width="30" height="30"></svg>')}${element("x-label", "<span>Send</span>")}</script>`),
+  "noscript": page("<main><h1>Shop</h1></main>", '<noscript><img src="data:,pixel"></noscript><link rel="stylesheet" href="/drawer.css">'),
+  "live-problems": `<!doctype html><html><body><my-part></my-part><input><img data-tabstop-todo alt="" src="data:,"><script>${element("my-part", '<h2>Two</h2><h4>Four</h4><a href="/a" tabindex="4">Click here</a>')}</script></body></html>`,
+  "rows": rows(2500, i => `<span onclick="pick()">pick ${i}</span>`),
+  "field-children": page('<main><h1>x</h1><form><p><label>Adults <input name="adults"></label></p><label>Kids <input name="children"></label><label>M <input name="matches"></label><label>R <input name="getRootNode"></label><button>Go</button></form></main>'),
+  "field-parent-node": page('<main><h1>x</h1><form><label>A <input name="parentNode"></label><button>Go</button></form></main>'),
+  "analytics": page(`<main><h1 id="h">Hi</h1><p id="p">Short text</p><img id="i" alt="Hero" src="data:," width="200" height="80"><button>Save</button></main>
+    <script>for (const id of ["h", "p", "i"]) document.getElementById(id).addEventListener("click", () => window.dataLayer?.push(id));</script>`),
+  "leaky-modal": page('<main><h1>x</h1><button id="behind">Behind</button></main><div id="d" role="dialog" aria-modal="true" aria-label="X" style="position:fixed;top:90px;background:#fff"><button>OK</button></div>'),
+  "closed-drawer": page('<main><h1>x</h1><button>Open</button></main><div role="dialog" aria-modal="true" aria-label="X" style="position:fixed;top:0;width:200px;height:200px;transform:translateX(-300px)"><p>Closed</p></div>'),
+  "small-targets": page('<main><h1>x</h1><div style="font-size:0"><button class="t" aria-label="A"></button><button class="t" aria-label="B"></button></div></main>', "<style>.t{width:14px;height:14px;padding:0;border:0}</style>"),
+};
 let server, origin, unavailable = null, requests = 0;
 
 before(async () => {
@@ -15,6 +38,8 @@ before(async () => {
     const path = req.url.split("?")[0].slice(1);
     if (path === "hang") return; // never answers, so the network never goes idle
     if (path === "download") return res.writeHead(200, { "content-disposition": "attachment", "content-type": "application/zip" }).end("zip");
+    if (path === "drawer.css") return res.writeHead(200, { "content-type": "text/css" }).end(".drawer{display:none}");
+    if (Object.hasOwn(PAGES, path)) return res.writeHead(200, { "content-type": "text/html" }).end(PAGES[path]);
     if (path === "broken") return res.writeHead(503).end("<h1>Down</h1>");
     try {
       const html = (await readFile(new URL(path, FIXTURES), "utf8")).replace("__CROSS__", `http://localhost:${server.address().port}`);
@@ -172,6 +197,73 @@ browserTest("says so when the walk is capped", async () => {
   const r = await audit("many.html");
   assert.ok(r.tabOrder.length <= 200 && r.tabOrder.length > 50, String(r.tabOrder.length));
   assert.match(r.notes.join(" "), /capped/);
+});
+
+browserTest("content that external CSS or insertRule hides is not reported", async () => {
+  for (const path of ["hidden-by-link", "hidden-by-script", "noscript"]) assert.deepEqual((await audit(path)).issues.map(i => i.rule), [], path);
+});
+
+browserTest("headings, landmarks and names are read through shadow roots and slots, in rendered order", async () => {
+  const app = await audit("shadow-app");
+  assert.deepEqual(app.issues.map(i => i.rule), []);
+  assert.deepEqual(app.structure, { landmarks: ["main"], headings: [{ level: 1, text: "App" }, { level: 2, text: "Second" }, { level: 3, text: "Third" }] });
+  const slots = await audit("slots");
+  assert.deepEqual(slots.issues.map(i => i.rule), []);
+  assert.deepEqual(slots.structure.headings.map(h => h.text), ["Hi", "Second", "Third"]);
+});
+
+browserTest("structure problems in the live page are reported once each", async () => {
+  const r = await audit("live-problems");
+  assert.deepEqual(r.issues.map(i => i.rule).sort(), ["document-title", "heading-h1", "heading-order", "html-has-lang", "image-alt", "label", "landmark-main", "link-purpose", "positive-tabindex"]);
+  assert.equal(r.issues.find(i => i.rule === "positive-tabindex").selector, "my-part >>> a");
+  assert.match(r.issues.find(i => i.rule === "image-alt").message, /data-tabstop-todo/);
+});
+
+browserTest("thousands of mouse-only controls are reported quickly, and the list says it is cut short", async () => {
+  const started = Date.now(), r = await audit("rows");
+  assert.equal(of(r, "keyboard-unreachable").length, 50);
+  assert.match(r.notes.join(" "), /2500 controls .* first 50/);
+  assert.ok(Date.now() - started < 30_000, `${Date.now() - started} ms`);
+});
+
+browserTest("a mouse-only check that fails is said so, not passed as clean", async () => {
+  // The page breaks a DOM method that the check relies on, once the walk has started.
+  PAGES["breaks-check"] = page(`<main><h1>x</h1><button onfocus="Element.prototype.checkVisibility = () => { throw new Error('no') }">A</button></main>`);
+  const r = await audit("breaks-check");
+  assert.match(r.notes.join(" "), /[Mm]ouse-only controls were not checked/);
+});
+
+browserTest("form fields named after DOM properties do not break the audit", async () => {
+  const r = await audit("field-children");
+  assert.deepEqual(r.tabOrder.map(s => s.name), ["Adults", "Kids", "M", "R", "Go"]);
+  assert.deepEqual(r.issues.map(i => i.rule), []);
+  // axe itself never returns on this one: it is stopped, and the notes describe a browser run, not DOM mode.
+  const frozen = await audit("field-parent-node");
+  assert.deepEqual(frozen.tabOrder.map(s => s.name), ["A", "Go"]);
+  assert.match(frozen.notes.join(" "), /axe-core could not run in the live page/);
+  assert.doesNotMatch(frozen.notes.join(" "), /DOM mode|visible focus were not measured/);
+});
+
+browserTest("click listeners on things that do not look clickable are a note, not an issue", async () => {
+  const r = await audit("analytics");
+  assert.deepEqual(r.issues.map(i => i.rule), []);
+  assert.match(r.notes.join(" "), /3 element\(s\).*#h, #p, #i/);
+});
+
+browserTest("a modal that lets focus out is reported as such; an off-screen drawer is no modal", async () => {
+  const leaky = await audit("leaky-modal");
+  const [escape] = leaky.issues.filter(i => i.rule === "modal-focus-escape");
+  assert.deepEqual([escape.selector, escape.severity], ["#d", "moderate"]);
+  assert.match(escape.message, /1 control\(s\).*#behind/);
+  assert.doesNotMatch(leaky.notes.join(" "), /only its contents|Only the dialog/);
+  const closed = await audit("closed-drawer");
+  assert.deepEqual([closed.issues.map(i => i.rule), closed.notes], [[], []]);
+});
+
+browserTest("target-size has the same severity from axe and from the walk", async () => {
+  const small = (await audit("small-targets")).issues.filter(i => i.rule === "target-size");
+  assert.deepEqual(small.map(i => i.severity), ["serious", "serious"]);
+  assert.doesNotMatch(await readFile(new URL("../src/browser.ts", import.meta.url), "utf8"), /"target-size", "moderate"/);
 });
 
 browserTest("audits a local file", async () => {

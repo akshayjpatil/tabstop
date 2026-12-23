@@ -22,7 +22,3 @@ export interface AuditOptions {
   /** false = refuse loopback/private/link-local addresses, including via redirects (hosted server). Default true. */
   allowPrivateNetwork?: boolean;
 }
-export interface HtmlAuditOptions {
-  /** axe results already collected in a real browser; skips the jsdom axe run. */
-  axeIssues?: Issue[];
-}

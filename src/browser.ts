@@ -1,7 +1,7 @@
 import { inflateSync } from "node:zlib";
 import axe from "axe-core";
 import type { Browser, BrowserContext, CDPSession, Frame, LaunchOptions, Page } from "playwright-core";
-import { AXE_OPTIONS, auditHtml, axeToIssues, scoreIssues } from "./engine.js";
+import { AXE_OPTIONS, auditHtml, axeToIssues, buildReport, explainedByContext, pageFactIssues, VAGUE_LINK, type PageFacts } from "./engine.js";
 import { startGuardProxy } from "./net.js";
 import type { AuditOptions, AuditReport, Issue, Severity, TabStop } from "./types.js";
 
@@ -9,12 +9,15 @@ const VIEWPORT = { width: 1280, height: 800 };
 const NAV_TIMEOUT = 30_000;
 const LOAD_TIMEOUT = 8_000;
 const IDLE_TIMEOUT = 4_000;
-const AXE_TIMEOUT = 25_000;
+const AXE_TIMEOUT = 20_000;
 const CALL_TIMEOUT = 5_000;
+/** For helpers that visit every element. They stop themselves after SCAN_BUDGET, so this is only a backstop. */
+const SCAN_TIMEOUT = 20_000;
 const WALK_BUDGET = 40_000;
 const RUN_TIMEOUT = 120_000;
 const MAX_STOPS = 200;
 const MAX_ISSUES_PER_RULE = 50;
+const MAX_LISTENERS = 3000;
 /** One element can hold several internal tab stops (date fields, media controls, closed shadow roots). */
 const MAX_OPAQUE_REPEATS = 40;
 /** Separates the segments of a selector that crosses a shadow root or iframe boundary. */
@@ -22,10 +25,10 @@ const PIERCE = " >>> ";
 
 // ---------------------------------------------------------------------------
 // In-page code. installPageHelpers is serialised and runs in every frame, so it
-// must not reference anything outside its own body.
+// must not reference anything outside its own body and its parameters.
 // ---------------------------------------------------------------------------
 
-function installPageHelpers() {
+function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: RegExp) {
   const PIERCE = " >>> ";
   const NATIVE = 'a[href],area[href],button,input:not([type="hidden"]),select,textarea,summary,iframe,audio[controls],video[controls]';
   const TEXT_ENTRY = 'textarea,[contenteditable=""],[contenteditable="true"],[contenteditable="plaintext-only"],input:not([type]),input[type="text"],input[type="search"],input[type="email"],input[type="url"],input[type="tel"],input[type="password"],input[type="number"]';
@@ -33,7 +36,10 @@ function installPageHelpers() {
   const COMPOSITE_ITEM = '[role="tab"],[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="radio"],[role="option"],[role="gridcell"],[role="row"],[role="treeitem"]';
   const WIDGET = '[role="button"],[role="link"],[role="checkbox"],[role="switch"],[role="textbox"],[role="searchbox"],[role="slider"],[role="spinbutton"],[role="combobox"]';
   type Box = { left: number; top: number; right: number; bottom: number };
-  type Candidate = { el: Element; kind: "widget" | "click" | "composite" | "removed" | "skipped"; strong: boolean };
+  /** "quiet" has a click listener but no sign that a mouse user would see a control. */
+  type Candidate = { el: Element; kind: "widget" | "click" | "quiet" | "composite" | "removed" | "skipped"; strong: boolean };
+  const SCAN_BUDGET = 6000;
+  const MAX_REPORTED = 50;
 
   const docId = Math.random().toString(36).slice(2);
   const ids = new WeakMap<Element, number>();
@@ -42,7 +48,22 @@ function installPageHelpers() {
   const listeners = new Map<Element, Set<string>>();
   let candidates: Candidate[] = [];
   let axeTargets = new Set<Element>();
+  let modalsAtStart: Element[] = [];
   let muted = false;
+
+  // A form field named "children" replaces form.children, and an image named "body" replaces document.body.
+  // $(x).prop therefore reads forms and documents through their prototypes, which a page's markup cannot replace.
+  const unclobbered = new WeakMap<object, any>();
+  function $<T extends Node>(node: T): T {
+    if (!(node instanceof HTMLFormElement || node instanceof Document)) return node;
+    if (!unclobbered.has(node)) unclobbered.set(node, new Proxy(node, { get(target, prop) {
+      for (let proto = Object.getPrototypeOf(target); proto; proto = Object.getPrototypeOf(proto)) {
+        const found = Object.getOwnPropertyDescriptor(proto, prop);
+        if (found) return found.get ? found.get.call(target) : typeof found.value === "function" ? found.value.bind(target) : found.value;
+      }
+    } }));
+    return unclobbered.get(node);
+  }
 
   // While muted, the page's own scripts do not see the focus changes tabstop makes to
   // compare renderings, so its handlers cannot move focus or alter the page.
@@ -51,9 +72,9 @@ function installPageHelpers() {
 
   // --- DOM traversal across open shadow roots ---
   function composedParent(node: Element): Element | null {
-    if (node.assignedSlot) return node.assignedSlot;
-    if (node.parentElement) return node.parentElement;
-    const root = node.getRootNode();
+    const parent = $(node).assignedSlot ?? $(node).parentElement;
+    if (parent) return parent;
+    const root = $(node).getRootNode();
     return root instanceof ShadowRoot ? root.host : null;
   }
   function closestComposed(el: Element | null, test: (e: Element) => boolean): Element | null {
@@ -61,20 +82,29 @@ function installPageHelpers() {
     return null;
   }
   const composedContains = (outer: Element, inner: Element) => !!closestComposed(inner, e => e === outer);
-  function* deepElements(root: ParentNode): Generator<Element> {
-    for (const el of root.querySelectorAll("*")) {
+  function* deepElements(root: ParentNode & Node): Generator<Element> {
+    for (const el of $(root).querySelectorAll("*")) {
       yield el;
-      if (el.shadowRoot) yield* deepElements(el.shadowRoot);
+      const shadow = $(el).shadowRoot;
+      if (shadow) yield* deepElements(shadow);
     }
   }
-  function* deepDescendants(el: Element): Generator<Element> {
-    if (el.shadowRoot) yield* deepElements(el.shadowRoot);
-    yield* deepElements(el);
+  /** Elements in the order they are rendered: shadow content replaces light children, and slots hold what is assigned to them. */
+  function renderedOrder(root: Element, into: Element[] = []): Element[] {
+    into.push(root);
+    const assigned = root instanceof HTMLSlotElement ? root.assignedElements() : [];
+    for (const child of assigned.length ? assigned : $(root).shadowRoot?.children ?? $(root).children) renderedOrder(child, into);
+    return into;
+  }
+  function ancestorsOf(elements: Iterable<Element>): Set<Element> {
+    const all = new Set<Element>();
+    for (const el of elements) for (let cur = composedParent(el); cur && !all.has(cur); cur = composedParent(cur)) all.add(cur);
+    return all;
   }
   function activeElement(): Element | null {
-    let el = document.activeElement;
-    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
-    return !el || el === document.body || el === document.documentElement ? null : el;
+    let el = $(document).activeElement;
+    for (let inner = el; inner; inner = $(inner).shadowRoot?.activeElement ?? null) el = inner;
+    return !el || el === $(document).body || el === $(document).documentElement ? null : el;
   }
   /** Active element as seen from this window, following same-origin iframes. */
   function activeAcrossFrames(): Element | null {
@@ -93,20 +123,21 @@ function installPageHelpers() {
   // --- Description ---
   /** Shortest unique path inside the element's own document or shadow root, joined across roots. */
   function selector(el: Element): string {
-    const root = el.getRootNode() as Document | ShadowRoot;
+    const root = $(el).getRootNode() as Document | ShadowRoot;
     const local = localSelector(el, root);
     return root instanceof ShadowRoot ? selector(root.host) + PIERCE + local : local;
   }
   function localSelector(el: Element, root: Document | ShadowRoot): string {
-    const unique = (s: string) => { const m = root.querySelectorAll(s); return m.length === 1 && m[0] === el; };
+    const unique = (s: string) => { const m = $(root).querySelectorAll(s); return m.length === 1 && m[0] === el; };
     let path = "";
-    for (let cur: Element | null = el; cur; cur = cur.parentElement) {
+    for (let cur: Element | null = el; cur; cur = $(cur).parentElement) {
       const suffix = path && " > " + path;
-      if (cur.id && root.querySelectorAll("#" + CSS.escape(cur.id)).length === 1) return "#" + CSS.escape(cur.id) + suffix;
-      const tag = CSS.escape(cur.localName);
-      const cls = [...cur.classList].slice(0, 2).map(c => "." + CSS.escape(c)).join("");
+      if ($(cur).id && $(root).querySelectorAll("#" + CSS.escape($(cur).id)).length === 1) return "#" + CSS.escape($(cur).id) + suffix;
+      const tag = CSS.escape($(cur).localName);
+      const cls = [...$(cur).classList].slice(0, 2).map(c => "." + CSS.escape(c)).join("");
       if (unique(tag + cls + suffix)) return tag + cls + suffix;
-      const siblings = [...(cur.parentNode?.children ?? [])].filter(s => s.localName === cur!.localName);
+      const parent = $(cur).parentNode as ParentNode & Node | null;
+      const siblings = [...(parent ? $(parent).children : [])].filter(s => $(s).localName === $(cur!).localName);
       path = tag + (siblings.length > 1 ? `:nth-of-type(${siblings.indexOf(cur) + 1})` : "") + suffix;
       if (unique(path)) return path;
     }
@@ -114,26 +145,26 @@ function installPageHelpers() {
   }
   /** Start tag only, without any value attribute. */
   function startTag(el: Element): string {
-    const attrs = [...el.attributes].filter(a => a.name !== "value").map(a => ` ${a.name}="${a.value.slice(0, 80)}"`).join("");
-    return `<${el.localName}${attrs}>`.slice(0, 200);
+    const attrs = [...$(el).attributes].filter(a => a.name !== "value").map(a => ` ${a.name}="${a.value.slice(0, 80)}"`).join("");
+    return `<${$(el).localName}${attrs}>`.slice(0, 200);
   }
   const clean = (s: string | null | undefined) => (s || "").replace(/\s+/g, " ").trim().slice(0, 60);
   /** Fallback name, used where Chromium's accessibility tree cannot be queried. Never reads field values. */
   function simpleName(el: Element): string {
-    const root = el.getRootNode() as Document | ShadowRoot;
-    const byRef = (el.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean)
+    const root = $(el).getRootNode() as Document | ShadowRoot;
+    const byRef = ($(el).getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean)
       .map(id => root.getElementById(id)?.textContent || "").join(" ");
-    const labels = [...((el as HTMLInputElement).labels ?? [])].map(l => l.innerText).join(" ");
-    const isField = el.matches("input,select,textarea,[contenteditable]");
-    const button = el.matches('input[type="submit"],input[type="button"],input[type="reset"]') ? (el as HTMLInputElement).value : "";
-    return clean(byRef) || clean(el.getAttribute("aria-label")) || clean(labels) || clean(button) ||
-      (isField ? "" : clean((el as HTMLElement).innerText) || clean(el.querySelector("img[alt]")?.getAttribute("alt"))) ||
-      clean(el.getAttribute("alt")) || clean(el.getAttribute("title")) || clean(el.getAttribute("placeholder"));
+    const labels = [...($(el as HTMLInputElement).labels ?? [])].map(l => l.innerText).join(" ");
+    const isField = $(el).matches("input,select,textarea,[contenteditable]");
+    const button = $(el).matches('input[type="submit"],input[type="button"],input[type="reset"]') ? $(el as HTMLInputElement).value : "";
+    return clean(byRef) || clean($(el).getAttribute("aria-label")) || clean(labels) || clean(button) ||
+      (isField ? "" : clean($(el as HTMLElement).innerText) || clean($(el).querySelector("img[alt]")?.getAttribute("alt"))) ||
+      clean($(el).getAttribute("alt")) || clean($(el).getAttribute("title")) || clean($(el).getAttribute("placeholder"));
   }
   /** Removes field contents that a label computation may have embedded in a name. */
   function withoutFieldValues(el: Element, name: string): string {
-    const scopes = [el, ...((el as HTMLInputElement).labels ?? [])];
-    const own = el.matches(TEXT_ENTRY) ? [el] : [];
+    const scopes = [el, ...($(el as HTMLInputElement).labels ?? [])];
+    const own = $(el).matches(TEXT_ENTRY) ? [el] : [];
     for (const field of [...own, ...scopes.flatMap(s => [...s.querySelectorAll(TEXT_ENTRY)])]) {
       const value = (field as HTMLInputElement).value;
       if (value) name = name.split(value).join("");
@@ -143,32 +174,44 @@ function installPageHelpers() {
 
   // --- Classification ---
   function isVisible(el: Element): boolean {
-    const r = el.getBoundingClientRect();
-    return r.width >= 4 && r.height >= 4 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true } as any);
+    const r = $(el).getBoundingClientRect();
+    return r.width >= 4 && r.height >= 4 && $(el).checkVisibility({ opacityProperty: true, visibilityProperty: true } as any);
   }
   function tabindexOf(el: Element): number | null {
-    const n = parseInt(el.getAttribute("tabindex") ?? "", 10);
+    const n = parseInt($(el).getAttribute("tabindex") ?? "", 10);
     return Number.isNaN(n) ? null : n;
   }
-  const isNative = (el: Element) => el.matches(NATIVE) && (el.localName !== "summary" || el.parentElement?.localName === "details");
+  const isNative = (el: Element) => $(el).matches(NATIVE) && ($(el).localName !== "summary" || $(el).parentElement?.localName === "details");
   function isTabbable(el: Element): boolean {
     const ti = tabindexOf(el);
-    if (ti !== null ? ti < 0 : !(isNative(el) || el.matches(TEXT_ENTRY))) return false;
-    return !el.matches(":disabled") && !el.closest("[inert]") && el.checkVisibility({ visibilityProperty: true } as any);
+    if (ti !== null ? ti < 0 : !(isNative(el) || $(el).matches(TEXT_ENTRY))) return false;
+    return !$(el).matches(":disabled") && !$(el).closest("[inert]") && $(el).checkVisibility({ visibilityProperty: true } as any);
   }
-  const hasTabbableInside = (el: Element) => { for (const d of deepDescendants(el)) if (isTabbable(d)) return true; return false; };
   function inOpenModal(el: Element): boolean {
-    return !!closestComposed(el, e => e.matches('dialog[open],[aria-modal="true"],[role="dialog"],[role="alertdialog"]'));
+    return !!closestComposed(el, e => $(e).matches('dialog[open],[aria-modal="true"],[role="dialog"],[role="alertdialog"]'));
   }
-  const isModal = (e: Element) => e.matches(':modal,[aria-modal="true"]') && isVisible(e);
+  function isModal(e: Element): boolean {
+    if (!$(e).matches(':modal,[aria-modal="true"]') || !isVisible(e)) return false;
+    const r = $(e).getBoundingClientRect(); // a closed drawer is often just moved off screen
+    return r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+  }
+  function noteModals(): string[] {
+    modalsAtStart = [...deepElements(document)].filter(isModal);
+    return modalsAtStart.map(selector);
+  }
+  /** Focus is on a control of the page although a modal, open since before the walk, claims the page is unavailable. */
+  function isBehindModal(el: Element): boolean {
+    const open = modalsAtStart.filter(isModal);
+    return open.length > 0 && !isSentinel(el) && !open.some(m => composedContains(m, el));
+  }
   /** Focus guards and redirect targets: focusable, but nothing a user would perceive as a control. */
   function isSentinel(el: Element): boolean {
-    return !isNative(el) && !el.getAttribute("role") && !el.getAttribute("aria-label") && !(el as HTMLElement).innerText?.trim() &&
-      !el.querySelector("img,svg,canvas,video") && !el.matches(TEXT_ENTRY);
+    return !isNative(el) && !$(el).getAttribute("role") && !$(el).getAttribute("aria-label") && !$(el as HTMLElement).innerText?.trim() &&
+      !$(el).querySelector("img,svg,canvas,video") && !$(el).matches(TEXT_ENTRY);
   }
-  const isClosedHost = (el: Element) => el.localName.includes("-") && !el.shadowRoot && tabindexOf(el) === null;
+  const isClosedHost = (el: Element) => $(el).localName.includes("-") && !$(el).shadowRoot && tabindexOf(el) === null;
   function isOpaque(el: Element): boolean {
-    return isClosedHost(el) || el.matches("iframe,object,embed,audio,video," +
+    return isClosedHost(el) || $(el).matches("iframe,object,embed,audio,video," +
       ["date", "time", "month", "week", "datetime-local"].map(t => `input[type="${t}"]`).join());
   }
 
@@ -176,7 +219,7 @@ function installPageHelpers() {
   function focusInfo() {
     const el = activeElement();
     if (!el) return null;
-    return { key: `${docId}:${idOf(el)}`, id: idOf(el), seen: visited.has(el), isFrame: el.localName === "iframe",
+    return { key: `${docId}:${idOf(el)}`, id: idOf(el), seen: visited.has(el), isFrame: $(el).localName === "iframe",
       opaque: isOpaque(el), inModal: inOpenModal(el), selector: selector(el) };
   }
   // requestAnimationFrame is throttled in off-screen cross-origin frames, so never wait on it alone.
@@ -195,13 +238,13 @@ function installPageHelpers() {
   function union(a: Box, b: Box): Box {
     return { left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) };
   }
-  const boxOf = (el: Element): Box => { const { left, top, right, bottom } = el.getBoundingClientRect(); return { left, top, right, bottom }; };
+  const boxOf = (el: Element): Box => { const { left, top, right, bottom } = $(el).getBoundingClientRect(); return { left, top, right, bottom }; };
   /** Region where a focus indicator is expected: the element, plus its label or parent when it is itself not painted. */
   function indicatorBox(el: Element): Box | null {
     let box = boxOf(el);
-    for (const label of (el as HTMLInputElement).labels ?? []) if (isVisible(label)) box = union(box, boxOf(label));
-    const r = el.getBoundingClientRect();
-    if ((r.width < 5 || r.height < 5 || !el.checkVisibility({ opacityProperty: true } as any)) && el.parentElement) box = union(box, boxOf(el.parentElement));
+    for (const label of $(el as HTMLInputElement).labels ?? []) if (isVisible(label)) box = union(box, boxOf(label));
+    const r = $(el).getBoundingClientRect();
+    if ((r.width < 5 || r.height < 5 || !$(el).checkVisibility({ opacityProperty: true } as any)) && $(el).parentElement) box = union(box, boxOf($(el).parentElement!));
     const pad = 12;
     const clipped = { left: Math.max(0, Math.floor(box.left - pad)), top: Math.max(0, Math.floor(box.top - pad)),
       right: Math.min(innerWidth, Math.ceil(box.right + pad)), bottom: Math.min(innerHeight, Math.ceil(box.bottom + pad)) };
@@ -212,15 +255,15 @@ function installPageHelpers() {
     const el = activeElement()!;
     visited.add(el);
     const cs = getComputedStyle(el);
-    const r = el.getBoundingClientRect();
+    const r = $(el).getBoundingClientRect();
     return {
-      tag: el.localName, role: el.getAttribute("role"), name: withoutFieldValues(el, simpleName(el)), tabindex: tabindexOf(el), html: startTag(el),
-      measurable: !isSentinel(el) && !isClosedHost(el) && el.localName !== "iframe" &&
+      tag: $(el).localName, role: $(el).getAttribute("role"), name: withoutFieldValues(el, simpleName(el)), tabindex: tabindexOf(el), html: startTag(el),
+      measurable: !isSentinel(el) && !isClosedHost(el) && $(el).localName !== "iframe" &&
         // A focused region larger than the viewport may have its outline out of view on every side.
         !(r.left <= 0 && r.top <= 0 && r.right >= innerWidth && r.bottom >= innerHeight),
       // WCAG's Understanding document accepts the text caret as a focus indicator.
-      caret: el.matches(TEXT_ENTRY) && !(el as HTMLInputElement).readOnly && isVisible(el) && !/^(transparent|rgba\(.*, 0\))$/.test(cs.caretColor),
-      box: indicatorBox(el), obscuredBy: obscuredBy(el), small: undersized(el),
+      caret: $(el).matches(TEXT_ENTRY) && !$(el as HTMLInputElement).readOnly && isVisible(el) && !/^(transparent|rgba\(.*, 0\))$/.test(cs.caretColor),
+      box: indicatorBox(el), obscuredBy: obscuredBy(el), small: undersized(el), behindModal: isBehindModal(el),
     };
   }
 
@@ -254,9 +297,9 @@ function installPageHelpers() {
 
   // --- Focus obscured (2.4.11) ---
   function deepElementFromPoint(x: number, y: number): Element | null {
-    let hit = document.elementFromPoint(x, y);
-    while (hit?.shadowRoot) {
-      const inner = hit.shadowRoot.elementFromPoint(x, y);
+    let hit = $(document).elementFromPoint(x, y);
+    for (let shadow = hit && $(hit).shadowRoot; shadow; shadow = hit && $(hit).shadowRoot) {
+      const inner: Element | null = shadow.elementFromPoint(x, y);
       if (!inner || inner === hit) break;
       hit = inner;
     }
@@ -268,12 +311,12 @@ function installPageHelpers() {
       const cs = getComputedStyle(e);
       if (parseFloat(cs.opacity) < 0.95) return false;
       const alpha = cs.backgroundColor.match(/^rgba\(.*,\s*([\d.]+)\)$/);
-      return e.matches("img,video,canvas,iframe") || cs.backgroundImage !== "none" || (alpha ? +alpha[1] >= 0.95 : cs.backgroundColor !== "transparent");
+      return $(e).matches("img,video,canvas,iframe") || cs.backgroundImage !== "none" || (alpha ? +alpha[1] >= 0.95 : cs.backgroundColor !== "transparent");
     });
   }
   /** Selector of the fixed/sticky element covering every sampled point of el, or null if any part shows. */
   function obscuredBy(el: Element): string | null {
-    const r = el.getBoundingClientRect();
+    const r = $(el).getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return null;
     const left = Math.max(0, r.left), right = Math.min(innerWidth, r.right), top = Math.max(0, r.top), bottom = Math.min(innerHeight, r.bottom);
     if (right - left < 1 || bottom - top < 1) return null;
@@ -291,17 +334,17 @@ function installPageHelpers() {
   // --- Target size (2.5.8) ---
   function targetBox(el: Element): Box {
     let box = boxOf(el);
-    for (const child of el.querySelectorAll("*")) if (isVisible(child)) box = union(box, boxOf(child));
-    for (const label of (el as HTMLInputElement).labels ?? []) if (isVisible(label)) box = union(box, boxOf(label));
+    for (const child of $(el).querySelectorAll("*")) if (isVisible(child)) box = union(box, boxOf(child));
+    for (const label of $(el as HTMLInputElement).labels ?? []) if (isVisible(label)) box = union(box, boxOf(label));
     return box;
   }
   /** Inline exception: the target sits in a line of text that is not itself part of a target. */
   function isInlineInText(el: Element): boolean {
     if (!getComputedStyle(el).display.startsWith("inline")) return false;
-    let block = el.parentElement;
+    let block = $(el).parentElement;
     while (block && getComputedStyle(block).display.startsWith("inline")) block = block.parentElement;
     if (!block) return false;
-    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    const walker = $(document).createTreeWalker(block, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const text = walker.currentNode;
       if (/[\p{L}\p{N}]/u.test(text.nodeValue || "") && !text.parentElement?.closest('a,button,[role="button"],[role="link"],script,style')) return true;
@@ -311,10 +354,10 @@ function installPageHelpers() {
   /** User agent exception: a native control whose size the author has not changed. */
   function isDefaultControl(el: Element): boolean {
     const cs = getComputedStyle(el);
-    if (!el.matches("input,button,select,textarea") || cs.appearance === "none") return false;
-    if (el.matches('[type="checkbox"],[type="radio"]')) return Math.round(parseFloat(cs.width)) === 13 && Math.round(parseFloat(cs.height)) === 13;
-    if (el.matches('[type="range"],[type="color"],[type="file"]')) return true;
-    return cs.fontSize === "13.3333px" && (el.localName === "select" || /^(outset|inset)$/.test(cs.borderTopStyle));
+    if (!$(el).matches("input,button,select,textarea") || cs.appearance === "none") return false;
+    if ($(el).matches('[type="checkbox"],[type="radio"]')) return Math.round(parseFloat(cs.width)) === 13 && Math.round(parseFloat(cs.height)) === 13;
+    if ($(el).matches('[type="range"],[type="color"],[type="file"]')) return true;
+    return cs.fontSize === "13.3333px" && ($(el).localName === "select" || /^(outset|inset)$/.test(cs.borderTopStyle));
   }
   /** Spacing exception: a 24px circle centred on the target touches no other target or undersized target's circle. */
   function hasSpacing(el: Element, box: Box): boolean {
@@ -330,7 +373,7 @@ function installPageHelpers() {
     return true;
   }
   function undersized(el: Element): { width: number; height: number } | null {
-    if (axeTargets.has(el) || isSentinel(el) || !isVisible(el) || el.localName === "area" || !(isNative(el) || el.matches(WIDGET + "," + COMPOSITE_ITEM))) return null;
+    if (axeTargets.has(el) || isSentinel(el) || !isVisible(el) || $(el).localName === "area" || !(isNative(el) || $(el).matches(WIDGET + "," + COMPOSITE_ITEM))) return null;
     const box = targetBox(el);
     const width = box.right - box.left, height = box.bottom - box.top;
     if ((width >= 23.5 && height >= 23.5) || box.right <= 0 || box.bottom <= 0) return null;
@@ -358,74 +401,102 @@ function installPageHelpers() {
   }
   /** What a mouse user would take for a control: small or pointer-cursored, with something to see. */
   function looksClickable(el: Element, pointer: boolean): boolean {
-    if (el.matches("html,body,main,form,canvas,option,label") || el.closest("label")) return false;
-    const r = el.getBoundingClientRect();
+    if ($(el).matches("html,body,main,form,canvas,option,label") || $(el).closest("label")) return false;
+    const r = $(el).getBoundingClientRect();
     if (r.width * r.height > innerWidth * innerHeight * 0.4) return false;
-    const text = (el as HTMLElement).innerText?.trim() || "";
-    if (!text && !el.getAttribute("aria-label") && !el.getAttribute("title") && !el.matches("img,svg") && !el.querySelector("img,svg") &&
+    const text = $(el as HTMLElement).innerText?.trim() || "";
+    if (!text && !$(el).getAttribute("aria-label") && !$(el).getAttribute("title") && !$(el).matches("img,svg") && !$(el).querySelector("img,svg") &&
         getComputedStyle(el).backgroundImage === "none") return false;
-    return pointer || (text.length <= 80 && el.childElementCount <= 3 && !el.matches("section,article,ul,ol,table,tbody,nav,header,footer"));
+    return pointer || (text.length <= 80 && $(el).childElementCount <= 3 && !$(el).matches("section,article,ul,ol,table,tbody,nav,header,footer"));
   }
   /** False when the element is covered at its centre, so a mouse user cannot click it either. */
   function isHittable(el: Element): boolean {
-    const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const r = $(el).getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return true;
     const hit = deepElementFromPoint(x, y);
     return !!hit && composedContains(el, hit);
   }
-  function classify(el: Element): Candidate | null {
-    if (el.matches('iframe,:disabled,[aria-disabled="true"]') || !isVisible(el) || el.closest('[inert],[aria-hidden="true"]')) return null;
+  /** `tabbable` and `holders` are every tabbable element and all of their ancestors, found once for the whole page. */
+  function classify(el: Element, tabbable: Set<Element>, holders: Set<Element>): Candidate | null {
+    const clicks = hasClickHandler(el), pressed = listeners.get(el);
+    if (!clicks && !pressed && !$(el).matches([NATIVE, WIDGET, COMPOSITE, COMPOSITE_ITEM].join())) return null;
+    if ($(el).matches('iframe,:disabled,[aria-disabled="true"]') || !isVisible(el) || $(el).closest('[inert],[aria-hidden="true"]')) return null;
     const native = isNative(el);
-    const composite = closestComposed(el, e => e.matches(COMPOSITE));
-    if (composite || el.matches(COMPOSITE_ITEM)) {
-      const handled = !composite || composite !== el || isTabbable(el) || hasTabbableInside(el) || el.closest("[aria-activedescendant]") ||
-        (el.id && document.querySelector(`[aria-controls~="${CSS.escape(el.id)}"],[aria-owns~="${CSS.escape(el.id)}"]`)) || !el.querySelector(COMPOSITE_ITEM);
+    const composite = closestComposed(el, e => $(e).matches(COMPOSITE));
+    if (composite || $(el).matches(COMPOSITE_ITEM)) {
+      const id = $(el).id && CSS.escape($(el).id);
+      const handled = composite !== el || tabbable.has(el) || holders.has(el) || $(el).closest("[aria-activedescendant]") ||
+        (id && $(document).querySelector(`[aria-controls~="${id}"],[aria-owns~="${id}"]`)) || !$(el).querySelector(COMPOSITE_ITEM);
       return handled ? null : { el, kind: "composite", strong: false };
     }
-    if (isTabbable(el)) {
-      const control = (native && !el.matches('[type="radio"]')) || el.matches(WIDGET);
+    if (tabbable.has(el)) {
+      const control = (native && !$(el).matches('[type="radio"]')) || $(el).matches(WIDGET);
       return control ? { el, kind: "skipped", strong: true } : null;
     }
-    if (closestComposed(composedParent(el), e => isTabbable(e)) || hasTabbableInside(el)) return null;
-    if (el.matches('a[href],button,[role="button"][tabindex],[role="link"][tabindex]')) return { el, kind: "removed", strong: false };
-    if (native || el.closest("summary")) return null;
+    if (holders.has(el) || closestComposed(composedParent(el), e => tabbable.has(e))) return null;
+    if ($(el).matches('a[href],button,[role="button"][tabindex],[role="link"][tabindex]')) return { el, kind: "removed", strong: false };
+    if (native || $(el).closest("summary")) return null;
+    if ($(el).matches(WIDGET)) return isHittable(el) ? { el, kind: "widget", strong: true } : null;
     const pointer = getComputedStyle(el).cursor === "pointer";
-    if (el.matches(WIDGET)) return isHittable(el) ? { el, kind: "widget", strong: true } : null;
-    const press = pointer && (listeners.get(el)?.has("mousedown") || listeners.get(el)?.has("pointerdown"));
-    if ((hasClickHandler(el) || press) && looksClickable(el, pointer) && isHittable(el))
-      return { el, kind: "click", strong: pointer || el.hasAttribute("onclick") };
-    return null;
+    const press = pointer && (pressed?.has("mousedown") || pressed?.has("pointerdown"));
+    if (!(clicks || press) || !looksClickable(el, pointer) || !isHittable(el)) return null;
+    // Without a pointer cursor or an inline handler, the listener may only record analytics.
+    return pointer || $(el).hasAttribute("onclick") ? { el, kind: "click", strong: true } : { el, kind: "quiet", strong: false };
   }
-  /** Taken before the walk, because tabbing can open menus and change what is on screen. */
-  function collectCandidates() {
-    candidates = [...deepElements(document)].map(classify).filter((c): c is Candidate => !!c);
+  /** Taken before the walk, because tabbing can open menus and change what is on screen. False if the page was too big to finish. */
+  function collectCandidates(): boolean {
+    const started = performance.now(), all = [...deepElements(document)];
+    const tabbable = new Set(all.filter(isTabbable)), holders = ancestorsOf(tabbable);
+    candidates = [];
+    for (const el of all) {
+      if (performance.now() - started > SCAN_BUDGET) return false;
+      const found = classify(el, tabbable, holders);
+      if (found) candidates.push(found);
+    }
+    return true;
   }
   /** tabindex="-1" is fine where the same action is reachable elsewhere, e.g. a duplicate link or a stepper beside a field. */
-  function hasReachableEquivalent(el: Element): boolean {
-    const near = el.parentElement?.parentElement ?? el.parentElement;
-    if (near && [...near.querySelectorAll(TEXT_ENTRY + ",select,[role=combobox]")].some(isTabbable)) return true;
-    const name = simpleName(el), href = (el as HTMLAnchorElement).href;
-    return [...visited].some(v => (href && (v as HTMLAnchorElement).href === href) || (name && simpleName(v) === name));
+  function reachableEquivalents(): (el: Element) => boolean {
+    const names = new Set([...visited].map(simpleName)), hrefs = new Set([...visited].map(v => $(v as HTMLAnchorElement).href));
+    const besideField = new Map<Element, boolean>();
+    return el => {
+      const parent = $(el).parentElement, near = parent && ($(parent).parentElement ?? parent);
+      if (near && !besideField.has(near)) besideField.set(near, [...$(near).querySelectorAll(TEXT_ENTRY + ",select,[role=combobox]")].some(isTabbable));
+      const name = simpleName(el), href = $(el as HTMLAnchorElement).href;
+      return !!(near && besideField.get(near)) || !name || names.has(name) || (!!href && hrefs.has(href));
+    };
   }
   function unreachable(opts: { complete: boolean }) {
-    const modal = [...deepElements(document)].filter(isModal);
-    const missed = candidates.filter(({ el, kind }) => {
-      if (!el.isConnected || visited.has(el) || !isVisible(el)) return false;
-      if (modal.length && !modal.some(m => composedContains(m, el))) return false;
-      // Focusable scroll areas are stops too, but contain controls rather than being one: only count real controls.
-      for (const v of visited) if (composedContains(el, v) || (kind !== "skipped" && isTabbable(v) && composedContains(v, el))) return false;
+    const started = performance.now();
+    const modals = [...deepElements(document)].filter(isModal);
+    // Focusable scroll areas are stops too, but contain controls rather than being one: only real controls count as wrappers.
+    const controls = new Set([...visited].filter(isTabbable)), holders = ancestorsOf(visited);
+    const hasEquivalent = reachableEquivalents();
+    const isMissed = ({ el, kind }: Candidate) => {
+      if (!$(el).isConnected || visited.has(el) || holders.has(el) || !isVisible(el)) return false;
+      if (modals.length && !modals.some(m => composedContains(m, el))) return false;
       if (kind === "skipped") return opts.complete && isTabbable(el);
-      return kind !== "removed" || (!hasReachableEquivalent(el) && !!simpleName(el));
-    });
-    // Report the innermost element when both it and a wrapper are clickable.
-    return missed.filter(c => !missed.some(o => o !== c && composedContains(c.el, o.el)))
-      .map(({ el, kind, strong }) => ({ kind, strong, selector: selector(el), html: startTag(el), tag: el.localName, role: el.getAttribute("role"), name: simpleName(el) }));
+      return !closestComposed(el, e => controls.has(e)) && (kind !== "removed" || !hasEquivalent(el));
+    };
+    const missed: Candidate[] = [];
+    let finished = true;
+    for (const c of candidates) {
+      if (performance.now() - started > SCAN_BUDGET) { finished = false; break; }
+      if (isMissed(c)) missed.push(c);
+    }
+    const quiet = missed.filter(c => c.kind === "quiet").map(c => c.el);
+    // Report the innermost element when both it and a wrapper are clickable, and the most certain ones first.
+    const loud = missed.filter(c => c.kind !== "quiet"), wrappers = ancestorsOf(loud.map(c => c.el));
+    const reported = loud.filter(c => !wrappers.has(c.el)).sort((a, b) => Number(b.strong) - Number(a.strong));
+    return { finished, total: reported.length, quiet: { total: quiet.length, examples: quiet.slice(0, 3).map(selector) },
+      missed: reported.slice(0, MAX_REPORTED).map(({ el, kind, strong }) => ({ kind, strong, selector: selector(el), html: startTag(el),
+        tag: $(el).localName, role: $(el).getAttribute("role"), name: simpleName(el) })) };
   }
   /** Controls Tab should reach but has not, used to tell a full wrap-around from a cycle in part of the page. */
   function unvisitedCount(): number {
     let n = 0;
     for (const el of deepElements(document))
-      if (!visited.has(el) && isNative(el) && !el.matches('iframe,[type="radio"]') && isTabbable(el) && isVisible(el)) n++;
+      if (!visited.has(el) && isNative(el) && !$(el).matches('iframe,[type="radio"]') && isTabbable(el) && isVisible(el)) n++;
     return n;
   }
 
@@ -433,33 +504,73 @@ function installPageHelpers() {
    *  an exception axe does not apply. */
   function setAxeTargets(selectors: string[][]): boolean[] {
     const found = selectors.map(path => {
-      let root: ParentNode | null | undefined = document, el: Element | null = null;
-      for (const s of path) { el = root?.querySelector(s) ?? null; root = el?.shadowRoot; }
+      let root: ParentNode | null = $(document), el: Element | null = null;
+      for (const s of path) { el = root?.querySelector(s) ?? null; root = el && $(el).shadowRoot; }
       return el;
     });
     axeTargets = new Set(found.filter((e): e is Element => !!e));
     return found.map(el => !!el && isDefaultControl(el));
   }
   /** Focus already placed inside the page (autofocus, #fragment) means the walk starts part-way through. */
-  const startsMidPage = () => !!activeElement() || !!document.querySelector(":target");
+  const startsMidPage = () => !!activeElement() || !!$(document).querySelector(":target");
   const describeFrame = (el: Element) => {
     const cs = getComputedStyle(el);
-    return { selector: selector(el), dx: el.clientLeft + parseFloat(cs.paddingLeft), dy: el.clientTop + parseFloat(cs.paddingTop) };
+    return { selector: selector(el), dx: $(el).clientLeft + parseFloat(cs.paddingLeft), dy: $(el).clientTop + parseFloat(cs.paddingTop) };
   };
   const sameOriginAsTop = () => { try { return !!window.top!.document; } catch { return false; } };
-  const hasOpenModal = () => [...deepElements(document)].some(isModal);
+  /** The window an element of any same-origin frame belongs to. */
+  function windowOf(el: Element): any {
+    const read = (proto: object, prop: string, target: object) => Object.getOwnPropertyDescriptor(proto, prop)!.get!.call(target);
+    return read(Document.prototype, "defaultView", read(Node.prototype, "ownerDocument", el));
+  }
+
+  // --- Structure ---
+  function isExposed(el: Element): boolean {
+    const cs = getComputedStyle(el), parent = composedParent(el);
+    // display:contents has no box, so checkVisibility() calls it invisible although its content shows.
+    const rendered = cs.display === "contents" ? cs.visibility === "visible" && (!parent || isExposed(parent)) : $(el).checkVisibility({ visibilityProperty: true } as any);
+    return rendered && !closestComposed(el, e => $(e).matches('[inert],[aria-hidden="true"]'));
+  }
+  /** What the structure checks need to know, read from the rendered page with its real styles and shadow roots. */
+  function structure(): PageFacts {
+    const ref = (el: Element) => ({ selector: selector(el), html: startTag(el) });
+    const role = (el: Element) => ($(el).getAttribute("role") || "").trim().toLowerCase().split(/\s+/)[0];
+    const LANDMARKS = ["main", "navigation", "banner", "contentinfo", "complementary", "search"];
+    const root = $(document).documentElement, body = $(document).body ?? root;
+    const facts: PageFacts = { root: ref(root), body: ref(body), lang: ($(root).getAttribute("lang") || "").trim(), title: $(document).title.trim(),
+      hasMain: false, headings: [], landmarks: [], positiveTabindex: [], unconfirmedImages: [], vagueLinks: [] };
+    for (const el of renderedOrder(body)) {
+      const own = role(el), tag = $(el).localName;
+      if ((/^h[1-6]$/.test(tag) && !own) || own === "heading") {
+        const level = parseInt($(el).getAttribute("aria-level") || "", 10) || (/^h[1-6]$/.test(tag) ? Number(tag[1]) : 2);
+        if (isExposed(el)) facts.headings.push({ ...ref(el), level, text: simpleName(el) });
+      }
+      if (own ? LANDMARKS.includes(own) : /^(main|nav|header|footer|aside|search)$/.test(tag)) {
+        // <header>/<footer> are only landmarks when they belong to the page, not to a section of it.
+        const scoped = !own && /^(header|footer)$/.test(tag) && closestComposed(composedParent(el), e => $(e).matches("article,aside,main,nav,section"));
+        if (!scoped && isExposed(el)) { facts.landmarks.push(own || tag); facts.hasMain ||= (own || tag) === "main"; }
+      }
+      if ((tabindexOf(el) ?? 0) > 0 && isTabbable(el)) facts.positiveTabindex.push({ ...ref(el), tabindex: tabindexOf(el)! });
+      if ($(el).matches("img[data-tabstop-todo]")) facts.unconfirmedImages.push(ref(el));
+      if ($(el).matches("a[href]:not([aria-describedby])") && ["", "link"].includes(own)) {
+        const name = simpleName(el);
+        if (vagueLink.test(name) && isExposed(el) && !isExplained(el, $)) facts.vagueLinks.push({ ...ref(el), name });
+      }
+    }
+    return facts;
+  }
 
   const isConnected = (id: number) => !!byId.get(id)?.isConnected;
 
   const helpers = { isConnected, activeElement, activeAcrossFrames, focusInfo, settle, visit, mutedBlur, mutedFocus, naturalBlur, naturalFocus,
     noteListener, collectCandidates, unreachable, unvisitedCount, setAxeTargets, startsMidPage, describeFrame, sameOriginAsTop,
-    hasOpenModal, withoutFieldValues };
+    noteModals, windowOf, structure, withoutFieldValues };
   if (!(window as any).__tabstop) Object.defineProperty(window, "__tabstop", { value: helpers, enumerable: false });
   return helpers;
 }
 
 type Helpers = ReturnType<typeof installPageHelpers>;
-type Missed = ReturnType<Helpers["unreachable"]>[number];
+type Missed = ReturnType<Helpers["unreachable"]>["missed"][number];
 type FocusInfo = NonNullable<ReturnType<Helpers["focusInfo"]>> & { frame: Frame };
 interface Rect { x: number; y: number; width: number; height: number }
 
@@ -474,10 +585,12 @@ function withTimeout<T>(work: Promise<T>, ms: number, what: string): Promise<T> 
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
 
+const SCANS = new Set<keyof Helpers>(["structure", "collectCandidates", "unreachable", "noteModals", "unvisitedCount"]);
+
 /** Calls one in-page helper by name. */
 function call<K extends keyof Helpers>(frame: Frame, name: K, ...args: Parameters<Helpers[K]>): Promise<Awaited<ReturnType<Helpers[K]>>> {
   const work = frame.evaluate(([n, a]) => (window as any).__tabstop[n as string](...(a as unknown[])), [name, args] as [string, unknown[]]);
-  return withTimeout(work, CALL_TIMEOUT, `Page script (${name})`);
+  return withTimeout(work, SCANS.has(name) ? SCAN_TIMEOUT : CALL_TIMEOUT, `Page script (${name})`);
 }
 
 /** Decodes the 8-bit RGB(A) PNGs Chromium produces. */
@@ -545,7 +658,7 @@ const GUARD_ARGS = ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
 /** Loads the page. In guarded mode, assertAllowed throws once the main frame has been refused by the network guard,
  *  which can also happen after load, when a script or meta refresh sends the page to a private address. */
 async function openPage(context: BrowserContext, url: string, guarded: boolean): Promise<{ page: Page; assertAllowed(): void }> {
-  await context.addInitScript(installPageHelpers);
+  await context.addInitScript({ content: `(${installPageHelpers})(${explainedByContext}, ${VAGUE_LINK});` });
   // The proxy enforces the address policy; this only stops schemes that would not go through it, such as file:.
   // Handlers must not throw or reject: outside a request's own promise that would take down a hosting server.
   if (guarded) await context.route("**/*", route =>
@@ -614,6 +727,7 @@ class KeyboardWalk {
   issues: Issue[] = [];
   notes: string[] = [];
   unmeasured = 0;
+  behindModal: string[] = [];
   private count = 0;
   private stopsByKey = new Map<string, FocusInfo>();
   private framePrefix = new Map<Frame, string>();
@@ -685,13 +799,13 @@ class KeyboardWalk {
     const { result } = await this.cdp.send("Runtime.evaluate", { expression: "window.__tabstop.activeAcrossFrames()", objectGroup: "tabstop" });
     if (!result.objectId) return null;
     const check = await this.cdp.send("Runtime.callFunctionOn", { objectId: result.objectId, returnByValue: true,
-      functionDeclaration: "function () { return this.ownerDocument.defaultView.__tabstop.focusInfo()?.key }" });
+      functionDeclaration: "function () { return window.__tabstop.windowOf(this).__tabstop.focusInfo()?.key }" });
     if (check.result.value !== focus.key) return null;
     const { nodes } = await this.cdp.send("Accessibility.getPartialAXTree", { objectId: result.objectId, fetchRelatives: false });
     const node = nodes[0];
     if (!node || node.ignored) return null;
     const name = await this.cdp.send("Runtime.callFunctionOn", { objectId: result.objectId, returnByValue: true, arguments: [{ value: String(node.name?.value ?? "") }],
-      functionDeclaration: "function (name) { return this.ownerDocument.defaultView.__tabstop.withoutFieldValues(this, name) }" });
+      functionDeclaration: "function (name) { return window.__tabstop.windowOf(this).__tabstop.withoutFieldValues(this, name) }" });
     const role = String(node.role?.value ?? "");
     // Capitalised values are Chromium internals (e.g. DisclosureTriangle), not ARIA roles.
     return { role: /^[a-z]+$/.test(role) && role !== "generic" && role !== "none" ? role : null, name: String(name.result.value ?? "") };
@@ -748,6 +862,8 @@ class KeyboardWalk {
     const label = `${selector}${name ? ` "${name}"` : ""}`;
     this.stopsByKey.set(focus.key, focus);
 
+    if (seen.behindModal) this.behindModal.push(label);
+
     let focusVisible: boolean | null = null;
     if (seen.obscuredBy) {
       focusVisible = false;
@@ -762,7 +878,7 @@ class KeyboardWalk {
         `Tab stop ${index} (${label}) looks the same with and without keyboard focus: no visible focus indicator was rendered.`, selector,
         "Add a :focus-visible style, e.g. `outline: 2px solid; outline-offset: 2px`, with at least 3:1 contrast against adjacent colors, and check an ancestor's overflow does not clip it.", seen.html);
     }
-    if (seen.small) this.addIssue("target-size", "moderate", "2.5.8 Target Size (Minimum)",
+    if (seen.small) this.addIssue("target-size", "serious", "2.5.8 Target Size (Minimum)",
       `Tab stop ${index} (${label}) is ${seen.small.width}×${seen.small.height}px and too close to another target; WCAG 2.2 asks for 24×24px or equivalent spacing.`, selector,
       "Increase the clickable area to at least 24×24px (44×44px recommended), or add spacing around it.", seen.html);
     this.stops.push({ key: focus.key, index, selector, tag: seen.tag, role, name, tabindex: seen.tabindex, focusVisible });
@@ -842,7 +958,9 @@ class KeyboardWalk {
         const cycle = this.stops.slice(this.stops.findIndex(s => s.key === at.key));
         const inModal = at.inModal || cycle.some(s => this.stopsByKey.get(s.key)!.inModal);
         if (inModal) {
-          this.notes.push("An open dialog keeps keyboard focus inside it, as a modal should. Only the dialog was walked, not the page behind it.");
+          const earlier = this.stops.length - cycle.length;
+          this.notes.push(earlier ? `After ${earlier} other stop(s), focus entered an open dialog that keeps it inside, as a modal should. Controls after that point were not walked.`
+            : "An open dialog keeps keyboard focus inside it, as a modal should. Only the dialog was walked, not the page behind it.");
           return "modal";
         }
         if (cycle.length === this.stops.length) {
@@ -869,24 +987,25 @@ class KeyboardWalk {
 // Mouse-only controls
 // ---------------------------------------------------------------------------
 
-/** Tells each frame which elements have press listeners; only the DevTools protocol exposes addEventListener ones. */
-async function noteListeners(cdp: CDPSession) {
+/** Tells each frame which elements have press listeners; only the DevTools protocol exposes addEventListener ones.
+ *  False when there were too many to read them all. */
+async function noteListeners(cdp: CDPSession): Promise<boolean> {
   const { result } = await cdp.send("Runtime.evaluate", { expression: "document", objectGroup: "tabstop" });
   const { listeners } = await cdp.send("DOMDebugger.getEventListeners", { objectId: result.objectId!, depth: -1, pierce: true });
-  const press = listeners.filter(l => /^(click|mousedown|pointerdown)$/.test(l.type) && l.backendNodeId).slice(0, 3000);
-  await Promise.all(press.map(async l => {
+  const press = listeners.filter(l => /^(click|mousedown|pointerdown)$/.test(l.type) && l.backendNodeId);
+  await Promise.all(press.slice(0, MAX_LISTENERS).map(async l => {
     const { object } = await cdp.send("DOM.resolveNode", { backendNodeId: l.backendNodeId, objectGroup: "tabstop" });
     await cdp.send("Runtime.callFunctionOn", { objectId: object.objectId, arguments: [{ value: l.type }, l.handler?.objectId ? { objectId: l.handler.objectId } : { value: "" }],
       functionDeclaration: `function (type, handler) {
-        const view = this.nodeType === 1 && this.ownerDocument.defaultView;
-        if (view && view.__tabstop) view.__tabstop.noteListener(this, type, typeof handler === "function" ? Function.prototype.toString.call(handler) : "");
+        if (this instanceof Element && window.__tabstop) window.__tabstop.noteListener(this, type, typeof handler === "function" ? Function.prototype.toString.call(handler) : "");
       }` });
   }).map(p => p.catch(() => {}))); // a node may be gone by now
+  return press.length <= MAX_LISTENERS;
 }
 
 function reportUnreachable(walk: KeyboardWalk, prefix: string, m: Missed) {
   const what = `<${m.tag}${m.role ? ` role="${m.role}"` : ""}>${m.name ? ` "${m.name}"` : ""}`;
-  const text: Record<Missed["kind"], [string, string]> = {
+  const text: Record<Exclude<Missed["kind"], "quiet">, [string, string]> = {
     click: [`${what} responds to mouse clicks, but Tab never reaches it.`,
       m.tag === "a" ? "Give the link an href, or use a <button> if it performs an action." : 'Use a <button type="button"> (or <a href> for navigation). If the element cannot change, add role="button", tabindex="0" and Enter/Space key handling.'],
     widget: [`${what} is presented as a control, but Tab never reaches it.`,
@@ -898,14 +1017,14 @@ function reportUnreachable(walk: KeyboardWalk, prefix: string, m: Missed) {
     skipped: [`${what} should be in the tab order, but a full Tab walk never landed on it; a script may be moving focus away.`,
       "Remove scripts that blur or redirect focus when this control receives it."],
   };
-  walk.addIssue("keyboard-unreachable", m.strong ? "critical" : "serious", "2.1.1 Keyboard", text[m.kind][0], prefix + m.selector, text[m.kind][1], m.html);
+  if (m.kind === "quiet") return;
+  const [message, fix] = text[m.kind];
+  walk.addIssue("keyboard-unreachable", m.strong ? "critical" : "serious", "2.1.1 Keyboard", message, prefix + m.selector, fix, m.html);
 }
 
 // ---------------------------------------------------------------------------
 // The audit
 // ---------------------------------------------------------------------------
-
-const RANK: Record<Severity, number> = { critical: 0, serious: 1, moderate: 2, minor: 3 };
 
 /** Keeps a huge page's report readable. */
 function limitPerRule(issues: Issue[], notes: string[]): Issue[] {
@@ -915,54 +1034,80 @@ function limitPerRule(issues: Issue[], notes: string[]): Issue[] {
   return kept;
 }
 
+/** axe and structure findings. Everything is read from the live page; a static copy is only a fallback for the part that failed. */
+async function auditContent(page: Page, cdp: CDPSession, frames: Frame[], url: string, assertAllowed: () => void, notes: string[]): Promise<{ issues: Issue[]; structure: AuditReport["structure"] }> {
+  const facts = await call(page.mainFrame(), "structure").catch(() => null);
+  const axeIssues = await runAxe(page, frames).catch(async () => {
+    // axe can loop forever, e.g. on a form with a field named "parentNode". Stop it, or the page stays frozen for the walk too.
+    await withTimeout(cdp.send("Runtime.terminateExecution"), CALL_TIMEOUT, "Stopping axe-core").catch(() => {});
+    return null;
+  });
+  const html = facts && axeIssues ? "" : await page.content();
+  assertAllowed();
+  if (facts && axeIssues) return { issues: [...pageFactIssues(facts, axeIssues), ...axeIssues], structure: facts };
+
+  const copy = await auditHtml(html, url, page.url());
+  if (!axeIssues) notes.push("axe-core could not run in the live page, so its checks ran on a static copy of the rendered HTML, without external stylesheets or shadow DOM: color contrast was not measured, and hidden content may be reported.");
+  if (!facts) notes.push("Headings, landmarks and links could not be read from the live page, so they come from a static copy of the rendered HTML, without external stylesheets or shadow DOM.");
+  // The walk measures focus visibility itself. Beside live axe, tabstop's own versions of its checks would only repeat it.
+  const replaced = new Set(["focus-visible", ...(axeIssues ? ["image-alt", "form-label", "accessible-name", "html-lang", "document-title"] : [])]);
+  const own = copy.issues.filter(i => i.source === "tabstop" && !replaced.has(i.rule));
+  const checks = axeIssues ?? copy.issues.filter(i => i.source === "axe");
+  if (!facts) return { issues: [...own, ...checks], structure: copy.structure };
+  const elementChecks = own.filter(i => ["image-alt", "form-label", "accessible-name"].includes(i.rule) && !/data-tabstop-todo/.test(i.html ?? ""));
+  return { issues: [...pageFactIssues(facts, checks), ...elementChecks, ...checks], structure: facts };
+}
+
+/** Reports what a mouse can use and Tab cannot. Whatever keeps this from being complete is said in the notes, never passed over. */
+async function checkMouseOnly(walk: KeyboardWalk, frames: Frame[], complete: boolean, notes: string[]) {
+  const quiet: string[] = []; let quietTotal = 0;
+  for (const frame of frames) {
+    if (frame.isDetached()) continue;
+    try {
+      const prefix = await walk.prefix(frame);
+      const found = await call(frame, "unreachable", { complete });
+      found.missed.forEach(m => reportUnreachable(walk, prefix, m));
+      if (found.total > found.missed.length) notes.push(`${found.total} controls that a mouse can use but Tab never reaches were found; the first ${found.missed.length} are listed.`);
+      if (!found.finished) notes.push("The page is too large to compare every clickable element with the keyboard walk, so some mouse-only controls may be missing from this report.");
+      quietTotal += found.quiet.total; quiet.push(...found.quiet.examples.map(e => prefix + e));
+    } catch { notes.push(`Mouse-only controls were not checked${frame.parentFrame() ? " in one of the iframes" : ""}: the page did not respond in time.`); }
+  }
+  if (quietTotal) notes.push(`${quietTotal} element(s) that Tab does not reach have click listeners but do not look like controls (${quiet.slice(0, 3).join(", ")}). If clicking them does something for the user, make them keyboard accessible (WCAG 2.1.1); if it only records analytics, ignore this.`);
+}
+
 async function auditPage(context: BrowserContext, url: string, guarded: boolean): Promise<AuditReport> {
   const { page, assertAllowed } = await openPage(context, url, guarded);
-  const frames = await sameOriginFrames(page);
+  const main = page.mainFrame(), frames = await sameOriginFrames(page);
   const notes: string[] = [];
-  let axeIssues: Issue[] | undefined;
-  try { axeIssues = await runAxe(page, frames); }
-  catch { notes.push("axe-core could not run in the live page, so its checks ran on a static copy: color contrast was not measured."); }
-  const html = await page.content();
-  assertAllowed();
-  const report = await auditHtml(html, url, page.url(), axeIssues ? { axeIssues } : {});
-  report.mode = "browser";
-
   const cdp = await context.newCDPSession(page);
-  let canFindMouseOnly = true;
-  try {
-    await noteListeners(cdp).catch(() => { notes.push("Click listeners could not be read, so some mouse-only controls may be missing from this report."); });
-    await Promise.all(frames.map(f => call(f, "collectCandidates")));
-  } catch { canFindMouseOnly = false; }
+  const { issues, structure } = await auditContent(page, cdp, frames, url, assertAllowed, notes);
+
+  if (!await noteListeners(cdp).catch(() => false)) notes.push("Not all click listeners could be read, so some mouse-only controls may be missing from this report.");
+  const scanned = await Promise.all(frames.map(f => call(f, "collectCandidates").catch(() => false)));
+  if (scanned.includes(false)) notes.push("The page is too large to look at every clickable element, so some mouse-only controls may be missing from this report.");
+  const modals = await call(main, "noteModals").catch(() => []);
 
   const walk = new KeyboardWalk(page, cdp, Date.now() + WALK_BUDGET);
-  let end: WalkEnd;
+  let end: WalkEnd | "lost";
   try { end = await walk.run(); }
   catch (e) {
     if (page.isClosed()) throw e;
     // Typically a focus handler that navigated away, which discards everything on the page.
-    end = "stopped"; canFindMouseOnly = false;
-    walk.notes.push(`The keyboard walk stopped after ${walk.stops.length} tab stops because the page navigated or stopped responding.`);
+    end = "lost";
+    walk.notes.push(`The keyboard walk stopped after ${walk.stops.length} tab stop(s) because the page navigated or stopped responding. Later controls were not walked, and mouse-only controls were not checked.`);
   }
-  if (canFindMouseOnly) for (const frame of frames) {
-    if (frame.isDetached()) continue;
-    const missed = await call(frame, "unreachable", { complete: end === "complete" }).catch(() => []);
-    const prefix = await walk.prefix(frame).catch(() => null);
-    if (prefix !== null) missed.forEach(m => reportUnreachable(walk, prefix, m));
-  }
-  if (end === "complete" && await call(page.mainFrame(), "hasOpenModal").catch(() => false))
-    notes.push("A modal dialog was open, so only its contents were walked, not the page behind it.");
+  if (end !== "lost") await checkMouseOnly(walk, frames, end === "complete", notes);
+
+  if (walk.behindModal.length) walk.addIssue("modal-focus-escape", "moderate", "2.4.3 Focus Order",
+    `A dialog marked aria-modal="true" is open, but Tab also reaches ${walk.behindModal.length} control(s) on the page behind it: ${walk.behindModal.slice(0, 3).join(", ")}${walk.behindModal.length > 3 ? ", …" : ""}.`,
+    modals[0], "Open the dialog with <dialog>.showModal(), or add the inert attribute to the rest of the page while it is open. If the page is meant to stay usable, remove aria-modal.");
+  else if (modals.length && end === "complete") notes.push("A modal dialog was open, so only its contents were walked, not the page behind it.");
   const foreign = page.frames().length - frames.length;
   if (foreign > 0) notes.push(`${foreign} cross-origin or script-disabled iframe(s) were tabbed through where possible, but not checked by axe-core or for mouse-only controls.`);
   if (walk.unmeasured) notes.push(`Focus visibility could not be determined at ${walk.unmeasured} tab stop(s).`);
 
-  // Measurement beats the static outline:none heuristic, in both directions, once it covers the page.
-  const measured = walk.stops.length > 0 && (walk.issues.some(i => i.rule === "focus-visible") || (end === "complete" && !walk.unmeasured));
-  const statics = report.issues.filter(i => !(measured && i.rule === "focus-visible" && i.source === "tabstop"));
-  report.issues = [...statics, ...limitPerRule(walk.issues, notes)].sort((a, b) => RANK[a.severity] - RANK[b.severity]);
-  Object.assign(report, scoreIssues(report.issues));
-  report.tabOrder = walk.stops.map(({ key: _key, ...stop }, i) => ({ ...stop, index: i + 1 }));
-  report.notes = [...(report.notes ?? []), ...notes, ...walk.notes];
-  return report;
+  return buildReport({ target: url, mode: "browser", issues: [...issues, ...limitPerRule(walk.issues, notes)],
+    tabOrder: walk.stops.map(({ key: _key, ...stop }) => stop), structure, notes: [...notes, ...walk.notes] });
 }
 
 /** Real-browser audit: renders the page, runs axe-core in it, then physically tabs through it.
