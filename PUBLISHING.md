@@ -1,0 +1,84 @@
+# Publishing tabstop everywhere — tiered launch plan
+
+Strategy: publish **once** to the Official MCP Registry + npm; most directories
+(Glama, PulseMCP, mcp.directory, GitHub) copy from there. One MCP server + one
+Agent Skill, thin manifests per platform — all already in this repo.
+
+Legend: 🟢 done in repo · 👤 needs Akshay's account/identity · 🌐 needs hosting
+
+## Tier 1 — self-serve, same day
+
+1. **GitHub repo** 🟢👤 — repo exists (akshayjpatil/tabstop); push main, set
+   topics: `mcp`, `accessibility`, `a11y`, `wcag`, `gemini-cli-extension`,
+   `agent-skills`. The `gemini-cli-extension` topic alone enrolls it in
+   Gemini CLI's daily crawler — no form.
+2. **npm** 🟢👤 — `npm publish` (name `tabstop`, bin + files field ready,
+   prepublishOnly runs tests). Needs Akshay's npm login + 2FA.
+3. **Official MCP Registry** 🟢👤 — `server.json` ready
+   (`io.github.akshayjpatil/tabstop`). Install `mcp-publisher`, run
+   `mcp-publisher login github`, then `mcp-publisher publish`. Publish here
+   FIRST — downstream directories sync from it. Before publishing, replace
+   the placeholder remote URL in server.json with the real hosted URL, or
+   drop the `remotes` entry until hosting exists.
+4. **Glama** 👤 — claim/submit at glama.ai/mcp/servers (syncs from registry;
+   claim to control the listing + get the score badge).
+5. **cursor.directory** 👤 — submit repo URL for the Cursor listing.
+6. **awesome lists** 👤 — PR to `github/awesome-copilot` (agent + skill) and
+   `punkpeye/awesome-mcp-servers` (needs the Glama listing first).
+7. **mcp.so / PulseMCP** — PulseMCP auto-imports the official registry;
+   mcp.so accepts a submission form. Verify listings appear, claim if offered.
+
+## Tier 2 — reviewed marketplaces (days–weeks)
+
+8. **OpenAI plugin (ChatGPT + Codex universal directory)** 🟢👤🌐 — manifests
+   ready (`plugin.json`, `.codex-plugin/`, `skills/`, `mcp.json`). Submit via
+   the OpenAI plugin portal with: publisher identity verification, privacy
+   policy URL, and test cases (e.g. "Audit https://example.com for
+   accessibility" → audit_url; "Is this HTML keyboard accessible?" →
+   keyboard_walkthrough; negative case: non-web request must not invoke).
+   Remote MCP must be publicly hosted over HTTPS for review.
+9. **Claude plugin directory** 🟢👤 — `.claude-plugin/` manifests ready;
+   submit via Anthropic's plugin directory form. Until accepted, users can
+   `/plugin marketplace add akshayjpatil/tabstop` directly.
+10. **Cursor Marketplace** 🟢👤 — `.cursor-plugin/plugin.json` ready;
+    hand-picked review, MIT ok, expect weeks. Deeplink + cursor.directory
+    cover users meanwhile.
+11. **GitHub MCP Registry** (github.com/mcp) 👤 — after official-registry
+    listing, open the onboarding discussion; feeds VS Code + Copilot discovery.
+12. **Docker MCP Catalog** 🟢👤 — PR to `docker/mcp-registry` with the repo
+    Dockerfile; catalog builds/pins the image.
+13. **Cline Marketplace** 👤 — issue submission on the Cline repo with repo URL
+    + MCPB/logo assets.
+14. **Smithery** 🟢👤 — `manifest.json` (MCPB) + `npm run bundle:mcpb`; publish
+    via Smithery CLI/dashboard for one-click local install.
+
+## Tier 3 — proposal / partner (phase 2)
+
+15. **Perplexity managed listing** 🌐👤 — no public store. Users add the remote
+    URL as a custom connector today; a managed/featured listing is a company
+    proposal (partnerships outreach) once there's usage proof.
+16. **Microsoft 365 Copilot** 👤 — declarative agent + MCP plugin through
+    Partner Center; needs verified publisher + app review. Phase 2.
+17. **Poe bot / Grok marketplace** — optional phase 2; Poe server bot can wrap
+    the HTTP MCP trivially. Don't build until Tier 1–2 land.
+
+## Hosting the remote MCP 🌐 (unlocks ChatGPT/Perplexity/reviewers)
+
+```bash
+docker build -t tabstop . && docker run -p 8080:8080 -e PORT=8080 tabstop
+# → POST https://<host>/mcp   ·   GET /health
+```
+
+Any HTTPS host works (Fly.io, Render, Cloud Run, a VPS behind Caddy).
+v0.1 remote is unauthenticated and stateless — fine for a public read-only
+auditor; add OAuth (dynamic client registration) in v0.2 before any
+write-capable tool ships. SSRF note: audit_url fetches arbitrary URLs —
+keep it off private networks / behind egress rules when hosting.
+
+## Checklist split
+
+- **Done (in repo):** engine, MCP stdio+HTTP, CLI, skill, every manifest,
+  server.json, MCPB manifest, Dockerfile, CI, tests, sample report.
+- **Needs Akshay:** npm login/publish, mcp-publisher GitHub login, directory
+  claims/PRs, OpenAI/Claude/Cursor submissions + identity verification,
+  privacy-policy URL, a public HTTPS host for the remote MCP.

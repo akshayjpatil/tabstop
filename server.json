@@ -1,0 +1,20 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.akshayjpatil/tabstop",
+  "title": "tabstop",
+  "description": "The accessibility agent that tabs through your page. WCAG 2.2 AA audits, keyboard tab-order walkthroughs, safe fixes.",
+  "version": "0.1.0",
+  "repository": { "url": "https://github.com/akshayjpatil/tabstop", "source": "github" },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "tabstop",
+      "version": "0.1.0",
+      "transport": { "type": "stdio" },
+      "packageArguments": [ { "type": "positional", "value": "mcp" } ]
+    }
+  ],
+  "remotes": [
+    { "type": "streamable-http", "url": "https://tabstop.example.com/mcp" }
+  ]
+}

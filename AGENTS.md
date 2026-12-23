@@ -1,0 +1,139 @@
+# AGENTS.md — tabstop
+
+Context for AI agents (and humans) working in this repo. Read this first.
+
+## What tabstop is
+
+**tabstop** is an accessibility agent: it tabs through a web page like a keyboard
+user, audits it against WCAG, and suggests/applies deterministic fixes.
+
+Tagline: *The accessibility agent that tabs through your page.*
+Positioning: *Scanners check your DOM. tabstop checks your tab order.*
+
+Author: Akshay Patil (github.com/akshayjpatil), Senior Full-Stack Engineer who
+works on accessibility-compliant web apps and judges hackathons (incl. applying
+to judge Knowbility's Accessibility Internet Rally 2027). License: MIT.
+
+## Why it exists (the wedge)
+
+"axe over MCP" is commoditized — Deque ships an official Axe MCP Server with a
+free plan, plus 6+ community servers. Automated scanners cover only ~30–40% of
+WCAG criteria and explicitly disclaim behavioral keyboard testing. tabstop's
+differentiators, in priority order:
+
+1. **Behavioral keyboard-walkthrough evidence** — real Tab sequence, visible
+   focus detection, focus traps/skips, positive-tabindex order.
+2. **Deterministic applied fixes in the free core** — Deque paywalls remediation.
+3. **Packaged for every AI platform** — one MCP server + one Agent Skill +
+   thin manifests, not just registry-listed.
+
+## Architecture: one core, every platform
+
+- `src/engine.ts` — audit engine: axe-core (WCAG 2.0/2.1/2.2 A+AA) + own checks
+  (heading order/h1, landmarks, lang, title, image alt, form labels, accessible
+  names, link purpose, positive tabindex, `outline:none` focus heuristic) +
+  keyboard tab-order walkthrough. Output: score, severity, WCAG criterion,
+  selector, concrete fix per issue; JSON + markdown reports (`src/report.ts`).
+- `src/browser.ts` — optional Playwright adapter: physically tabs through the
+  page, measures focus visibility + 24px target size. Playwright is an
+  **optional dependency**; DOM mode (fetch + jsdom) is the always-working
+  fallback. Never make Playwright required.
+- `src/fix.ts` — deterministic fix mode only: lang attr, `alt=""` placeholders
+  flagged `data-tabstop-todo`, label association from placeholder/name,
+  positive-tabindex cleanup, `rel=noopener`. **Never invent alt text or
+  content.** No LLM key required anywhere in the core.
+- `src/mcp.ts` — MCP server, stdio + stateless Streamable HTTP (`$PORT/mcp`,
+  `/health`). Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`,
+  `suggest_fixes`.
+- `src/cli.ts` — `tabstop audit <url|file> [--json] [--fix] [--min-score N]`,
+  `tabstop mcp [--http]`.
+- `skills/tabstop/SKILL.md` — Agent Skill (agentskills.io spec).
+- `agents/tabstop.agent.md` — GitHub Copilot custom agent.
+
+### Platform manifests (keep all in sync when tools/metadata change)
+
+| Surface | Files |
+|---|---|
+| OpenAI ChatGPT/Codex plugin | `plugin.json`, `mcp.json`, `.codex-plugin/plugin.json` |
+| Claude plugin + marketplace | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` |
+| GitHub Copilot | `.github/plugin/marketplace.json`, `agents/tabstop.agent.md`, `.mcp.json` |
+| Cursor | `.cursor-plugin/plugin.json` |
+| Gemini CLI / Antigravity | `gemini-extension.json` (+ repo topic `gemini-cli-extension`) |
+| Official MCP Registry | `server.json` (`io.github.akshayjpatil/tabstop`) |
+| VS Code | `.vscode/mcp.json` |
+| Smithery / desktop bundle | `manifest.json` (MCPB), `scripts/build-mcpb.mjs` |
+| Perplexity | custom MCP connector by URL — steps in `docs/platforms.md` |
+| Windsurf/Zed/Cline/Continue/Goose/JetBrains | config snippets in `docs/platforms.md` |
+
+Publishing plan (tiered: self-serve → reviewed → partner) is in
+`PUBLISHING.md`. Read it before submitting anywhere. Publish to the Official
+MCP Registry first — Glama/PulseMCP/GitHub sync from it.
+
+## Hard rules
+
+- **Never claim WCAG/ADA compliance.** Reports are evidence, not certification.
+  Overlay widgets (accessiBe, UserWay) have FTC/lawsuit history — tabstop is
+  the opposite: real fixes in code, honest limits, "does not replace manual
+  testing or testing with disabled users."
+- **Never invent** alt text, labels, metrics, users, or testimonials.
+- **Deterministic fixes only** in core; anything judgment-based is a suggestion.
+- **Free MIT core.** Charging for scanning is dead (Deque free tier). Hosted
+  monitoring/PR automation may come later (~$10–20/user/mo benchmark).
+- Keep the MCP tool surface stable; renaming tools breaks every platform
+  listing. Add tools, don't rename.
+- Manifest drift is the top maintenance risk: any change to name, description,
+  version, or tools must update every manifest in the table above + README.
+- Remote MCP hosting caution: `audit_url` fetches arbitrary URLs — SSRF egress
+  controls required before public hosting (see PUBLISHING.md).
+
+## Development
+
+```bash
+npm test                                        # 4 tests, must all pass
+node dist/cli.js audit test/fixtures/inaccessible.html   # score 0, 14 issues
+node dist/cli.js audit test/fixtures/accessible.html     # score 100
+node dist/cli.js audit https://example.com --json
+```
+
+- TypeScript, Node 24. Build before running CLI from `dist/`.
+- Fixtures: `test/fixtures/accessible.html` (score 100, zero critical/serious)
+  and `inaccessible.html` (score 0, 14 issues, 9 rule families). New checks
+  need fixture coverage in both directions (catches the bad, passes the good).
+- CI (`.github/workflows/ci.yml`) runs tests + a dogfood audit. Keep it green.
+- `examples/pr-audit.yml` is the reusable PR-audit workflow for consumers.
+
+## Roadmap (in order)
+
+1. Publish v0.1: npm, MCP Registry, Gemini topic, Glama, cursor.directory.
+2. Reviewed listings: OpenAI plugin directory, Claude directory, Cursor
+   Marketplace, GitHub MCP Registry, Docker MCP Catalog, Cline.
+3. Public HTTPS remote MCP host (Dockerfile ready) — unlocks ChatGPT,
+   Perplexity, reviewers. Add SSRF controls + OAuth dynamic client registration
+   (Perplexity requires it).
+4. Browser-mode hardening: focus-trap detection in modals, screen-reader
+   announcement simulation.
+5. PR fix automation (audit → fix branch → tests → PR), hosted tier.
+6. Phase 2 platforms: Microsoft 365 Copilot (Partner Center), Poe, Grok.
+
+## Launch assets (outside repo)
+
+Show HN / Product Hunt / LinkedIn drafts, 60-second demo script, competitor
+teardown, and EB1-A evidence plan live in the author's workspace
+(`tabstop-launch/`). Drafts only — nothing publishes without Akshay's approval.
+
+## Repo agents
+
+Defined in `agents/` (Copilot custom-agent format, usable by any agent
+platform that reads markdown agent definitions):
+
+- `agents/tabstop.agent.md` — the product agent: audits pages for users.
+- `agents/maintainer.agent.md` — issue triage, manifest sync, dependency
+  hygiene, hard-rule guarding.
+- `agents/builder.agent.md` — new checks/fixes/MCP tools with two-way
+  fixture tests.
+- `agents/reviewer.agent.md` — PR review: false positives, drift, claims.
+- `agents/release-manager.agent.md` — release + platform submission prep;
+  never publishes without Akshay's approval.
+
+Dependabot (`.github/dependabot.yml`) watches npm + GitHub Actions weekly;
+the maintainer agent reviews its PRs.

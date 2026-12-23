@@ -1,0 +1,8 @@
+{
+  "name": "tabstop",
+  "version": "0.1.0",
+  "description": "The accessibility agent that tabs through your page. WCAG 2.2 AA audits, keyboard tab-order walkthroughs, and safe deterministic fixes.",
+  "mcpServers": {
+    "tabstop": { "command": "npx", "args": ["-y", "tabstop", "mcp"] }
+  }
+}

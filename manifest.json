@@ -1,0 +1,20 @@
+{
+  "manifest_version": "0.3",
+  "name": "tabstop",
+  "display_name": "tabstop",
+  "version": "0.1.0",
+  "description": "The accessibility agent that tabs through your page. WCAG 2.2 AA audits, keyboard tab-order walkthroughs, and safe deterministic fixes.",
+  "author": { "name": "Akshay Patil", "url": "https://github.com/akshayjpatil" },
+  "license": "MIT",
+  "server": {
+    "type": "node",
+    "entry_point": "dist/cli.js",
+    "mcp_config": { "command": "node", "args": ["${__dirname}/dist/cli.js", "mcp"] }
+  },
+  "tools": [
+    { "name": "audit_url", "description": "Audit a live URL for WCAG 2.2 AA issues with fixes." },
+    { "name": "audit_html", "description": "Audit raw HTML for WCAG 2.2 AA issues with fixes." },
+    { "name": "keyboard_walkthrough", "description": "Return the exact keyboard tab sequence, flagging traps and invisible focus." },
+    { "name": "suggest_fixes", "description": "Apply safe deterministic accessibility fixes to HTML/JSX." }
+  ]
+}
