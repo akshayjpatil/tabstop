@@ -1,0 +1,16 @@
+export type Severity = "critical" | "serious" | "moderate" | "minor";
+export interface Issue {
+  id: string; rule: string; severity: Severity; wcag: string;
+  message: string; selector: string; html?: string; fix: string; source: "axe" | "tabstop";
+}
+export interface TabStop {
+  index: number; selector: string; tag: string; role: string | null;
+  name: string; tabindex: number | null; focusVisible: boolean | null;
+}
+export interface AuditReport {
+  tool: "tabstop"; version: string; target: string; mode: "browser" | "dom";
+  timestamp: string; score: number;
+  summary: Record<Severity, number> & { total: number };
+  issues: Issue[]; tabOrder: TabStop[];
+  structure: { headings: { level: number; text: string }[]; landmarks: string[] };
+}
