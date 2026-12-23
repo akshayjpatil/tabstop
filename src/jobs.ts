@@ -16,7 +16,7 @@ export type RunJob = <N extends JobName>(name: N, args: Parameters<(typeof jobs)
 export const runInProcess: RunJob = (name, args) => (jobs[name] as any)(...args);
 
 /** At most `max` jobs run at once; up to `maxQueued` wait, further ones are refused. */
-export function workerRunner({ max = 2, maxQueued = 10, timeoutMs = 90_000, memoryMb = 512 } = {}): RunJob {
+export function workerRunner({ max = 2, maxQueued = 10, timeoutMs = 130_000, memoryMb = 512 } = {}): RunJob {
   let active = 0;
   const waiting: (() => void)[] = [];
   const run = async (name: JobName, args: unknown[], signal?: AbortSignal) => {

@@ -222,7 +222,7 @@ test("worker jobs: limited concurrency, bounded queue, cancellable", async () =>
 });
 
 /** Everything the page tries to load is recorded; nothing should be. */
-test("audit_html makes no network requests and runs no page script", { todo: "needs `preload: false` in AXE_OPTIONS (src/engine.ts): axe fetches stylesheet @imports" }, async () => {
+test("audit_html makes no network requests and runs no page script", async () => {
   const hits = [];
   const s = http.createServer((q, r) => { hits.push(q.url); r.setHeader("access-control-allow-origin", "*"); r.end(); }).listen(0, "127.0.0.1");
   await once(s, "listening");
@@ -238,7 +238,7 @@ test("audit_html makes no network requests and runs no page script", { todo: "ne
   } finally { s.closeAllConnections(); s.close(); }
 });
 
-test("HTTP: audit_url refuses private addresses unless opted out", { todo: "needs auditUrl (src/engine.ts, src/browser.ts) to honour allowPrivateNetwork" }, async () => {
+test("HTTP: audit_url refuses private addresses unless opted out", async () => {
   const page = http.createServer((_q, r) => { page.hits++; r.setHeader("content-type", "text/html"); r.end("<html lang=en><title>private</title>"); });
   page.hits = 0; page.listen(0, "127.0.0.1"); await once(page, "listening");
   const args = { url: `http://127.0.0.1:${page.address().port}/`, mode: "dom" };

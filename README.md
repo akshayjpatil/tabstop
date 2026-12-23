@@ -96,7 +96,7 @@ below `--min-score`), `2` usage or runtime error.
 | `PORT`, `TABSTOP_HOST` | HTTP server port (8080) and bind address (all interfaces) |
 | `TABSTOP_ALLOWED_HOSTS` | Comma-separated `Host` allowlist for the HTTP server |
 | `TABSTOP_MAX_CONCURRENT_AUDITS` | HTTP server audits running at once (2); 10 more queue |
-| `TABSTOP_AUDIT_TIMEOUT_MS` | HTTP server limit per audit (90000) |
+| `TABSTOP_AUDIT_TIMEOUT_MS` | HTTP server limit per audit (130000) |
 
 ## Architecture
 

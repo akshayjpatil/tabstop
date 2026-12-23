@@ -164,7 +164,7 @@ export async function startMcp(mode: "stdio" | "http", port = envInt("PORT", 808
   const allowPrivateNetwork = process.env.TABSTOP_ALLOW_PRIVATE_NETWORK === "1";
   const run = workerRunner({
     max: envInt("TABSTOP_MAX_CONCURRENT_AUDITS", 2, 1, 100),
-    timeoutMs: envInt("TABSTOP_AUDIT_TIMEOUT_MS", 90_000, 1000, 600_000),
+    timeoutMs: envInt("TABSTOP_AUDIT_TIMEOUT_MS", 130_000, 1000, 600_000),
   });
   const bind = process.env.TABSTOP_HOST?.trim() || undefined;
   const names = (process.env.TABSTOP_ALLOWED_HOSTS ?? "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
