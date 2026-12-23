@@ -641,8 +641,9 @@ const TILE = 16;
 /** Compares shots taken with focus, twice without it, and with it again. Without a second one of either kind, less is known. Counts pixels that differ by an amount a person could see.
  *  Only a change that comes and goes with focus is an indicator; one that does not come back (`stuck`) may be the page moving on
  *  its own, and pixels that differ between two shots in the same state certainly are (`noisy`). `later` is one more shot with focus,
- *  after a pause: whatever moved during it is left out, along with its surroundings. */
-function compareShots(focused: Buffer, blurred: Buffer, blurredAgain: Buffer, refocused?: Buffer, later?: Buffer): { changed: boolean; stuck: boolean; noisy: boolean } {
+ *  after a pause: whatever moved during it is left out, along with its surroundings. `restless` collects where that was, so that
+ *  a change there that did not come back needs no second look at the next stop. */
+function compareShots(focused: Buffer, blurred: Buffer, blurredAgain: Buffer, refocused?: Buffer, later?: Buffer, restless = new Set<number>()): { changed: boolean; stuck: boolean; noisy: boolean } {
   if (focused.equals(blurred)) return { changed: false, stuck: false, noisy: !blurred.equals(blurredAgain) };
   const shots = [focused, blurred, blurredAgain, refocused, later].map(b => b && decodePng(b));
   const [a, b, c] = shots as NonNullable<(typeof shots)[number]>[], [, , , d, e] = shots;
@@ -658,9 +659,14 @@ function compareShots(focused: Buffer, blurred: Buffer, blurredAgain: Buffer, re
     if (differs(b, c, i) || (d && e && differs(d, e, i))) { noise++; if (e) moving.add(tileOf(i)); }
     else if (differs(a, b, i)) (!d || (differs(d, b, i) && !differs(a, d, i)) ? changedAt : stuckAt).push(tileOf(i));
   }
-  const near = new Set([...moving].flatMap(t => [-2, -1, 0, 1, 2].flatMap(y => [-2, -1, 0, 1, 2].map(x => t + y * columns + x))));
-  const enough = (tiles: number[]) => tiles.filter(t => !near.has(t)).length >= 4;
-  return { changed: enough(changedAt), stuck: enough(stuckAt), noisy: noise >= 4 };
+  for (const t of moving) restless.add(t);
+  const enough = (tiles: number[], movers: Set<number>, reach: number) => {
+    const isNear = (t: number) => [...movers].some(m => Math.abs((m % columns) - (t % columns)) <= reach && Math.abs(Math.floor(m / columns) - Math.floor(t / columns)) <= reach);
+    const verdicts = new Map([...new Set(tiles)].map(t => [t, isNear(t)]));
+    return tiles.filter(t => !verdicts.get(t)).length >= 4;
+  };
+  // Being generous about what surrounds a mover (the other digits of a clock) is safe for changes that prove nothing anyway.
+  return { changed: enough(changedAt, moving, 2), stuck: enough(stuckAt, restless, 6), noisy: noise >= 4 };
 }
 
 // ---------------------------------------------------------------------------
@@ -766,6 +772,8 @@ class KeyboardWalk {
   private framePrefix = new Map<Frame, string>();
   startsMidPage = false;
   private screenshotFailures = 0;
+  /** Tiles of the viewport seen moving while focus stayed put. */
+  private restless = new Set<number>();
 
   constructor(private page: Page, private cdp: CDPSession) {}
 
@@ -872,7 +880,8 @@ class KeyboardWalk {
       const all = { x: 0, y: 0, ...VIEWPORT };
       const focused = await this.shoot(all);
       if (!await call(frame, "naturalBlur", id)) return null;
-      const shots = [await this.shoot(all), await this.shoot(all)] as const;
+      const blurred = await this.shoot(all);
+      const shots = [blurred, focused.equals(blurred) ? blurred : await this.shoot(all)] as const;
       await call(frame, "naturalFocus", id);
       await call(frame, "settle");
       const back = (await this.readFocus())?.key === focus.key || await call(frame, "mutedFocus", id);
@@ -880,11 +889,11 @@ class KeyboardWalk {
       if (anywhere.changed && back) {
         // Something changed, perhaps a clock. See if it comes back with focus, then watch for what moves without any help.
         const again = await this.shoot(all);
-        anywhere = compareShots(focused, ...shots, again);
+        anywhere = compareShots(focused, ...shots, again, undefined, this.restless);
         const until = Date.now() + (anywhere.stuck ? 1100 : 400); // the longer one is enough for a clock that shows seconds
         while ((anywhere.changed || anywhere.stuck) && Date.now() < until) {
           await new Promise(r => setTimeout(r, 200));
-          anywhere = compareShots(focused, ...shots, again, await this.shoot(all));
+          anywhere = compareShots(focused, ...shots, again, await this.shoot(all), this.restless);
         }
       }
       if (anywhere.changed) return true;

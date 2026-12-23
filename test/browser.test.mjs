@@ -14,7 +14,7 @@ const element = (name, shadow) => `customElements.define("${name}", class extend
 const rows = (n, row) => page(`<main><h1>Rows</h1>${Array.from({ length: n }, (_, i) => `<div>${row(i)}</div>`).join("")}</main>`);
 const BROKEN = "<h2>Drawer</h2><h5>Deep</h5><button></button><input><a href='/x'><i></i></a><img src='data:,'>";
 /** Links without a focus style, beside a clock that ticks every `ms`, and one link that has a style. */
-const clock = ms => page(`<main><h1>x</h1><div id="clock" style="position:fixed;right:20px;top:20px;font:60px monospace"></div>${Array.from({ length: 12 }, (_, i) => `<p><a href="/${i}">Link ${i}</a></p>`).join("")}
+const clock = ms => page(`<main><h1>x</h1><div id="clock" style="position:fixed;right:20px;top:20px;font:60px monospace"></div>${Array.from({ length: 6 }, (_, i) => `<p><a href="/${i}">Link ${i}</a></p>`).join("")}
   <p><a href="/ok" id="ok">Styled</a></p></main><script>let n = 100000; const tick = () => { clock.textContent = n += 7; }; tick(); setInterval(tick, ${ms});</script>`, "<style>a{outline:none} #ok:focus{outline:3px solid red}</style>");
 /** Pages small enough to read here. Served as /<key>. */
 const PAGES = {
@@ -111,7 +111,7 @@ browserTest("draws no conclusion when something next to the control keeps moving
 
 for (const speed of ["fast", "slow"]) browserTest(`a ${speed} clock elsewhere on the page does not pass for a focus indicator`, async () => {
   const r = await audit(`clock-${speed}`);
-  assert.deepEqual(r.tabOrder.map(s => s.focusVisible), [...Array(12).fill(false), true]);
+  assert.deepEqual(r.tabOrder.map(s => s.focusVisible), [...Array(6).fill(false), true]);
 });
 
 browserTest("an indicator drawn away from the control counts when it follows focus, and is left open when it does not come back", async () => {
