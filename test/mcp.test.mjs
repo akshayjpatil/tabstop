@@ -4,13 +4,13 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import http from "node:http";
 import net from "node:net";
-import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { workerRunner } from "../dist/jobs.js";
+import { isolatedRunner } from "../dist/jobs.js";
 import { buildServer } from "../dist/mcp.js";
 
 const cwd = fileURLToPath(new URL("..", import.meta.url));
@@ -208,8 +208,8 @@ test("HTTP: SIGTERM lets a running request finish, then exits 0", async () => {
   } finally { s.stop(); }
 });
 
-test("worker jobs: limited concurrency, bounded queue, cancellable", async () => {
-  const run = workerRunner({ max: 1, maxQueued: 1, timeoutMs: 20000 });
+test("isolated jobs: limited concurrency, bounded queue, cancellable", async () => {
+  const run = isolatedRunner({ max: 1, maxQueued: 1, timeoutMs: 20000 });
   const heavy = '<a href="x">a</a>'.repeat(20000);
   const ac = new AbortController();
   const first = run("auditHtml", [heavy], ac.signal);
@@ -219,6 +219,83 @@ test("worker jobs: limited concurrency, bounded queue, cancellable", async () =>
   await assert.rejects(first, /cancelled/);
   assert.match((await second).output, /alt=""/); // the freed slot goes to the waiting job
   await run("fixHtml", [""]);
+});
+
+test("isolated jobs: a cancelled waiter leaves the queue at once", async () => {
+  const run = isolatedRunner({ max: 1, maxQueued: 1, timeoutMs: 20000 });
+  const running = new AbortController(), queued = new AbortController();
+  const first = run("auditHtml", ['<a href="x">a</a>'.repeat(20000)], running.signal);
+  const second = run("fixHtml", [""], queued.signal);
+  queued.abort();
+  const t = Date.now();
+  await assert.rejects(second, /cancelled/);
+  assert.ok(Date.now() - t < 500, "rejected without waiting for the running job");
+  const third = run("fixHtml", ["<img src=x>"]); // would be "busy" if the place were still taken
+  running.abort();
+  await assert.rejects(first, /cancelled/);
+  assert.match((await third).output, /alt=""/);
+});
+
+test("HTTP: clients that disconnect free their place in the queue", async () => {
+  const s = await startHttp({ TABSTOP_MAX_CONCURRENT_AUDITS: "1", TABSTOP_AUDIT_TIMEOUT_MS: "8000" });
+  try {
+    const ac = new AbortController();
+    const h = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+    const heavy = JSON.stringify(call("audit_html", { html: '<a href="x">a</a>'.repeat(20000) }));
+    const post = signal => fetch(s.url, { method: "POST", headers: h, body: heavy, signal });
+    const holder = post(); // keeps the only slot until it times out
+    await new Promise(r => setTimeout(r, 300));
+    const queued = Array.from({ length: 10 }, () => post(ac.signal).catch(() => {}));
+    await new Promise(r => setTimeout(r, 1000));
+    assert.match((await (await s.post(call("suggest_fixes", { html: "" }))).json()).result.content[0].text, /busy/);
+    ac.abort(); await Promise.all(queued); await new Promise(r => setTimeout(r, 300));
+    const { result } = await (await s.post(call("suggest_fixes", { html: "<img src=x>" }))).json();
+    assert.equal(result.isError, undefined);
+    await holder;
+  } finally { s.stop(); }
+});
+
+test("isolated jobs: running out of memory is reported and contained", async () => {
+  const run = isolatedRunner({ memoryMb: 40, timeoutMs: 60000 });
+  await assert.rejects(run("auditHtml", ["<b><i>x</i></b>".repeat(60000)]), /too much memory/);
+});
+
+const chromium = process.env.TABSTOP_CHROMIUM_PATH;
+test("cancelled and timed-out browser audits leave no processes or temp files", { skip: !chromium && "set TABSTOP_CHROMIUM_PATH" }, async () => {
+  const page = http.createServer((q, r) => { page.hits++; r.setHeader("content-type", "text/html"); r.end(`<html lang=en><title>x</title><button>a</button>${q.url === "/spin" ? "<script>onkeydown=()=>{for(;;);};setTimeout(()=>{for(;;);},300)</script>" : ""}`); });
+  page.hits = 0; page.listen(0, "127.0.0.1"); await once(page, "listening");
+  const base = `http://127.0.0.1:${page.address().port}`;
+  // Jobs inherit this directory, so leftovers are ours and not another test's.
+  const dir = await mkdtemp(join(tmpdir(), "ts-")), before = process.env.TMPDIR;
+  process.env.TMPDIR = dir;
+  const alive = async () => { // running (not zombie) processes started for a job in `dir`
+    const found = [];
+    for (const pid of await readdir("/proc")) if (/^\d+$/.test(pid)) try {
+      const [environ, stat] = [await readFile(`/proc/${pid}/environ`, "latin1"), await readFile(`/proc/${pid}/stat`, "latin1")];
+      if (environ.includes(`TMPDIR=${dir}/`) && !/\) Z /.test(stat)) found.push(pid);
+    } catch {}
+    return found;
+  };
+  try {
+    const cancel = async (path, delay) => {
+      const ac = new AbortController();
+      const job = isolatedRunner()("auditUrl", [base + path, { mode: "browser" }], ac.signal);
+      const seen = page.hits; job.catch(() => {});
+      while (page.hits === seen) await new Promise(r => setTimeout(r, 20));
+      await new Promise(r => setTimeout(r, delay));
+      assert.ok((await alive()).length > 1, "a browser is running");
+      ac.abort(); await assert.rejects(job, /cancelled/);
+    };
+    await Promise.all([cancel("/", 0), cancel("/", 200), cancel("/spin", 800), cancel("/spin", 1500)]);
+    await Promise.all([2500, 4000].map(timeoutMs => assert.rejects(isolatedRunner({ timeoutMs })("auditUrl", [`${base}/spin`, { mode: "browser" }]), /Gave up/)));
+    assert.equal((await isolatedRunner()("auditUrl", [`${base}/`, { mode: "browser" }])).mode, "browser");
+    await new Promise(r => setTimeout(r, 300));
+    assert.deepEqual(await alive(), []);
+    assert.deepEqual(await readdir(dir), []);
+  } finally {
+    if (before === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = before;
+    page.closeAllConnections(); page.close(); await rm(dir, { recursive: true, force: true });
+  }
 });
 
 /** Everything the page tries to load is recorded; nothing should be. */

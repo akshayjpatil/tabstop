@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { auditHtml, auditUrl, VERSION } from "./engine.js";
 import { fixHtml } from "./fix.js";
+import { decodeHtml } from "./net.js";
 import { toMarkdown } from "./report.js";
 import type { AuditOptions } from "./types.js";
 
@@ -43,14 +44,31 @@ function numberOption(flag: string, value: string | undefined, max: number, inte
   return n;
 }
 
-async function readTarget(path: string): Promise<string> {
-  try { return await readFile(path, "utf8"); }
+async function readTarget(path: string): Promise<Buffer> {
+  try { return await readFile(path); }
   catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === "ENOENT") throw new Error(`File not found: ${path} (for a web page, include http:// or https://)`);
     if (code === "EISDIR") throw new Error(`${path} is a directory; give an HTML file.`);
     throw e;
   }
+}
+
+const BOM = "\ufeff";
+/** Apply fixes in place and return the new source. The file is rewritten as text, so any byte
+ *  that is not valid UTF-8 would be lost for good: refuse such files instead. */
+async function fixFile(path: string, bytes: Buffer): Promise<string> {
+  let text: string;
+  try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
+  catch { throw new Error(`${path} is not valid UTF-8, so --fix would damage its text. The file was not changed. Convert it to UTF-8 (and update its charset declaration) first.`); }
+  const bom = text.startsWith(BOM) ? BOM : "";
+  const source = text.slice(bom.length);
+  const { output, applied, todos } = fixHtml(source);
+  if (output !== source) await writeFile(path, bom + output);
+  // stderr, so stdout holds nothing but the report.
+  console.error(applied.length ? applied.map(a => `✓ ${a}`).join("\n") : "No safe automatic fixes applied.");
+  todos.forEach(t => console.error(`TODO: ${t}`));
+  return output;
 }
 
 async function main() {
@@ -81,15 +99,8 @@ async function main() {
   if (!isUrl && /^[a-z][a-z\d+.-]+:\/\//i.test(target)) throw new Error("Only http:// and https:// URLs, or local files, can be audited.");
   if (isUrl && values.fix) throw new Error("--fix works on local files only.");
 
-  let source = isUrl ? "" : await readTarget(target);
-  if (values.fix) {
-    const { output, applied, todos } = fixHtml(source);
-    if (output !== source) await writeFile(target, output);
-    source = output;
-    // stderr, so stdout holds nothing but the report.
-    console.error(applied.length ? applied.map(a => `✓ ${a}`).join("\n") : "No safe automatic fixes applied.");
-    todos.forEach(t => console.error(`TODO: ${t}`));
-  }
+  const bytes = isUrl ? null : await readTarget(target);
+  const source = !bytes ? "" : values.fix ? await fixFile(target, bytes) : decodeHtml(bytes);
   const report = isUrl ? await auditUrl(target, { mode })
     : mode === "browser" ? { ...await auditUrl(pathToFileURL(resolve(target)).href, { mode }), target }
     : await auditHtml(source, target);
