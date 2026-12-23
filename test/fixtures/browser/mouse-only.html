@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Mouse only</title>
+<style>
+a, button, input { display: inline-block; min-height: 30px; min-width: 30px; margin: 4px }
+.p { cursor: pointer }
+</style></head>
+<body><main><h1>Mouse only</h1>
+<button id="first">First</button>
+<div id="inline" onclick="go()">Open inline</div>
+<div id="listener" class="p">Open listener</div>
+<span id="role" role="button">Role only</span>
+<a id="nohref" onclick="go()">No href</a>
+<button id="removed" tabindex="-1">Delete account</button>
+<button id="blurs" onfocus="this.blur()">Blurs itself</button>
+<div id="react" class="p">React style</div>
+<div role="tablist" id="tabs"><div role="tab">T1</div><div role="tab">T2</div></div>
+<button id="last">Last</button>
+<script>
+document.getElementById("listener").addEventListener("click", () => alert(1));
+document.getElementById("react")["__reactProps$abc"] = { onClick() { alert(1); } };
+</script>
+</main></body></html>

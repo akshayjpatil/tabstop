@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Editor</title>
+<style>
+a, button, input { display: inline-block; min-height: 30px; min-width: 30px; margin: 4px }
+</style></head>
+<body><main><h1>Editor</h1>
+<a href="#a">Before</a>
+<label>Code <textarea id="code"></textarea></label>
+<p>Press Escape, then Tab, to leave the editor.</p>
+<a id="after" href="#b">After</a>
+<script>let free = false; document.getElementById("code").addEventListener("keydown", e => {
+  if (e.key === "Escape") free = true; else if (e.key === "Tab" && !free) { e.preventDefault(); } });</script>
+</main></body></html>
