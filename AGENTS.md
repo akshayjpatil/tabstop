@@ -49,7 +49,10 @@ differentiators, in priority order:
   keyboard walks. `action.yml` + `scripts/action.mjs` run it on pull requests.
 - `src/mcp.ts` — MCP server, stdio + stateless Streamable HTTP (`$PORT/mcp`,
   `/health`). Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`,
-  `suggest_fixes`.
+  `suggest_fixes`, `list_standards`.
+- `src/standards.ts` — standards and mandates, and which criteria each
+  references. Update `lastChecked` and `docs/standards.md` with any change.
+  Never turn the mapping into a pass/fail verdict.
 - `src/net.ts` — page fetching and the guard that keeps the hosted server off
   private networks (checked at connect time, on every redirect).
 - `src/jobs.ts` — runs HTTP-mode audits in time- and memory-limited child

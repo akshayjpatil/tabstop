@@ -97,6 +97,17 @@ reported as renamed only if it keeps its id, link target or field name;
 otherwise it shows as one lost and one added. A control inside a menu that closes when focus
 leaves can be counted as visibly focused because the menu itself changes.
 
+## Standards and mandates
+
+```bash
+node dist/cli.js standards                                             # list them
+node dist/cli.js audit https://example.com --standard us-ada-title-ii  # map findings
+```
+
+The report marks which findings the chosen standard references and lists its
+dates and other duties. It is not a compliance determination or legal advice.
+Sources and their strength: [`docs/standards.md`](docs/standards.md).
+
 ## Fix mode
 
 `--fix` and `suggest_fixes` make deterministic edits to HTML:
@@ -143,7 +154,8 @@ flowchart LR
   M --> FIX
 ```
 
-Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`, `suggest_fixes`.
+Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`, `suggest_fixes`,
+`list_standards`.
 
 ## Install per platform
 

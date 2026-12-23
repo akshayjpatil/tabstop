@@ -14,6 +14,7 @@
   "tools": [
     { "name": "audit_url", "description": "Audit a live URL for WCAG 2.2 AA issues with fixes." },
     { "name": "audit_html", "description": "Audit raw HTML for WCAG 2.2 AA issues with fixes." },
+    { "name": "list_standards", "description": "List the accessibility standards and mandates audits can map findings to." },
     { "name": "keyboard_walkthrough", "description": "Return the exact keyboard tab sequence, flagging traps and invisible focus." },
     { "name": "suggest_fixes", "description": "Apply safe deterministic accessibility fixes to HTML. JSX source is left untouched, with a TODO." }
   ]

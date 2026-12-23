@@ -30,9 +30,15 @@ export function toMarkdown(r: AuditReport): string {
     `(${r.summary.critical} critical, ${r.summary.serious} serious, ${r.summary.moderate} moderate, ${r.summary.minor} minor) · ` +
     `mode: ${r.mode} · ${r.timestamp}`, "");
   if (r.notes.length) lines.push("**Limits of this run:**", "", ...r.notes.map(n => `- ${inline(n)}`), "");
+  const std = r.standard;
+  if (std) lines.push(`## Standard: ${std.name}`, "",
+    `${std.region} · WCAG ${std.wcag} Level AA · ${std.status} · applies to: ${std.appliesTo}`, "",
+    `${std.relevantCount} finding(s) on criteria it references, ${std.beyondCount} outside it. The score counts all findings.`, "",
+    ...std.milestones.map(m => `- ${m.date} (${m.upcoming ? "upcoming" : "in effect"}): ${m.who}`),
+    ...std.obligations.map(o => `- Also check: ${o}`), "", std.note, "");
   if (!r.issues.length) lines.push("No issues found by these automated checks. Still test with a keyboard and a real screen reader.", "");
   for (const i of r.issues) {
-    lines.push(`## [${i.severity}] ${inline(i.rule)} — ${inline(i.wcag.startsWith("WCAG") ? i.wcag : "WCAG " + i.wcag)}`, "",
+    lines.push(`## [${i.severity}] ${inline(i.rule)} — ${inline(i.wcag.startsWith("WCAG") ? i.wcag : "WCAG " + i.wcag)}${i.outsideStandard ? " (outside the chosen standard)" : ""}`, "",
       inline(i.message), "", `- **Element:** ${code(i.selector)}`);
     if (i.html) lines.push(`- **HTML:** ${code(i.html)}`);
     lines.push(`- **Fix:** ${inline(i.fix)}`, "");

@@ -4,6 +4,8 @@ export interface Issue {
   message: string; selector: string; html?: string; fix: string; source: "axe" | "tabstop";
   /** Keyboard traps only: the controls focus cycles through. */
   cycle?: string[];
+  /** Set when a standard was chosen and this finding is on a criterion it does not reference. */
+  outsideStandard?: boolean;
 }
 export interface TabStop {
   index: number; selector: string; tag: string; role: string | null;
@@ -25,6 +27,8 @@ export interface AuditReport {
   walkEnd?: WalkEnd;
   /** Browser mode only: the walk began part-way through the page (autofocus or #fragment) and wrapped. */
   startsMidPage?: boolean;
+  /** Present when the caller chose a standard. Never a compliance verdict. */
+  standard?: import("./standards.js").StandardSummary;
 }
 export interface AuditOptions {
   /** auto = browser when Chromium is available, else DOM. browser = fail if unavailable. */
