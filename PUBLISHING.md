@@ -71,10 +71,11 @@ docker build -t tabstop . && docker run -p 8080:8080 -e PORT=8080 tabstop
 ```
 
 Any HTTPS host works (Fly.io, Render, Cloud Run, a VPS behind Caddy).
-The image runs as a non-root user and includes Debian's Chromium. Playwright
-launches it without Chromium's own sandbox by default, so the container is the
-isolation boundary for untrusted pages: drop capabilities, limit memory and
-processes, mount no secrets.
+The image runs as a non-root user and includes Debian's Chromium. It sets
+`TABSTOP_NO_SANDBOX=1`, because Chromium's own sandbox generally cannot start
+under Docker's default seccomp profile, so the container is the isolation
+boundary for untrusted pages: drop capabilities, limit memory and processes,
+mount no secrets.
 
 v0.1 remote is unauthenticated and stateless — fine for a public read-only
 auditor; add OAuth (dynamic client registration) in v0.2 before any

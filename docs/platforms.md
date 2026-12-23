@@ -7,7 +7,8 @@ after `npm ci && npm run build` in a clone.
 
 For measured keyboard checks, give the server a Chromium
 (`"env": { "TABSTOP_CHROMIUM_PATH": "/path/to/chrome" }`, or
-`npx playwright-core install chromium`).
+`npx playwright-core install chromium`). As root or in a container, Chromium's
+sandbox may be unable to start; see `TABSTOP_NO_SANDBOX` in the README.
 
 Local (stdio) everywhere Node runs:
 `{ "mcpServers": { "tabstop": { "command": "npx", "args": ["-y", "tabstop", "mcp"] } } }`

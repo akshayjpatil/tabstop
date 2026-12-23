@@ -648,12 +648,18 @@ function unavailable(message: string): Error {
   return Object.assign(new Error(message), { code: "BROWSER_UNAVAILABLE" });
 }
 
+/** Audited pages are untrusted, so Chromium's own sandbox stays on unless the person running tabstop turns it off. */
 async function launchBrowser(chromium: typeof import("playwright-core").chromium, options: LaunchOptions): Promise<Browser> {
   const executablePath = process.env.TABSTOP_CHROMIUM_PATH;
+  const chromiumSandbox = process.env.TABSTOP_NO_SANDBOX !== "1";
   const attempts: LaunchOptions[] = [...(executablePath ? [{ executablePath }] : []), {}, { channel: "chrome" }, { channel: "msedge" }];
+  let sandboxFailed = false;
   for (const attempt of attempts) {
-    try { return await chromium.launch({ headless: true, timeout: 20_000, ...options, ...attempt }); } catch { /* try the next one */ }
+    try { return await chromium.launch({ headless: true, timeout: 20_000, chromiumSandbox, ...options, ...attempt }); }
+    catch (e) { sandboxFailed ||= chromiumSandbox && /sandboxing failed|no usable sandbox|without --no-sandbox/i.test(String(e)); }
   }
+  if (sandboxFailed) throw unavailable("Chromium was found, but its sandbox cannot start here, which is usual for root and in containers. Run tabstop as a normal user on a system that allows the sandbox, " +
+    "or set TABSTOP_NO_SANDBOX=1 to do without it. Do that only in a throwaway container or for pages you trust.");
   throw unavailable("No usable Chromium found. Run `npx playwright-core install chromium`, install Chrome or Edge, or set TABSTOP_CHROMIUM_PATH to a Chromium executable" +
     (executablePath ? ` (the current value, ${executablePath}, did not start).` : "."));
 }

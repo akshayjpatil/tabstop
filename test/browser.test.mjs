@@ -5,6 +5,7 @@ import { registerHooks } from "node:module";
 import { readFile } from "node:fs/promises";
 import { auditUrlBrowser } from "../dist/browser.js";
 import * as net from "../dist/net.js";
+import { skipReason } from "./chromium.mjs";
 
 const FIXTURES = new URL("./fixtures/browser/", import.meta.url);
 
@@ -52,7 +53,7 @@ before(async () => {
   await new Promise(r => server.listen(0, r));
   origin = `http://127.0.0.1:${server.address().port}`;
   try { await auditUrlBrowser(`${origin}/csp.html`); }
-  catch (e) { if (e.code !== "BROWSER_UNAVAILABLE") throw e; unavailable = `no browser available: ${e.message}`; }
+  catch (e) { unavailable = skipReason(e); }
 });
 after(() => { server.closeAllConnections(); server.close(); });
 
@@ -307,6 +308,34 @@ test("no playwright-core, or no browser that starts, is reported as BROWSER_UNAV
     hooks.deregister(); delete globalThis.__launches;
     if (before === undefined) delete process.env.TABSTOP_CHROMIUM_PATH; else process.env.TABSTOP_CHROMIUM_PATH = before;
   }
+});
+
+/** Loads a copy of browser.js whose Playwright records how it was launched, and cannot start with the sandbox on. */
+async function launchesWith(env) {
+  const seen = globalThis.__sandboxes = [];
+  const fake = `data:text/javascript,export const chromium = { launch(o) { globalThis.__sandboxes.push(o.chromiumSandbox);
+    throw new Error(o.chromiumSandbox ? 'closed\\nBrowser logs:\\nChromium sandboxing failed!' : 'no'); } }`;
+  const hooks = registerHooks({ resolve: (specifier, context, next) => specifier === "playwright-core" ? { url: fake, shortCircuit: true } : next(specifier, context) });
+  const before = process.env.TABSTOP_NO_SANDBOX;
+  if (env === undefined) delete process.env.TABSTOP_NO_SANDBOX; else process.env.TABSTOP_NO_SANDBOX = env;
+  try {
+    const { auditUrlBrowser: launch } = await import("../dist/browser.js?sandbox-test");
+    const error = await launch("http://example.com/").then(() => null, e => e);
+    return { sandboxes: [...new Set(seen)], error };
+  } finally {
+    hooks.deregister(); delete globalThis.__sandboxes;
+    if (before === undefined) delete process.env.TABSTOP_NO_SANDBOX; else process.env.TABSTOP_NO_SANDBOX = before;
+  }
+}
+
+test("Chromium's sandbox is on unless TABSTOP_NO_SANDBOX=1, and is never dropped silently", async () => {
+  for (const env of [undefined, "", "0", "false"]) {
+    const { sandboxes, error } = await launchesWith(env);
+    assert.deepEqual(sandboxes, [true], String(env));
+    assert.equal(error.code, "BROWSER_UNAVAILABLE");
+    assert.match(error.message.split("\n")[0], /sandbox.*TABSTOP_NO_SANDBOX=1/, "the first line, which reports quote, names the cause");
+  }
+  assert.deepEqual((await launchesWith("1")).sandboxes, [false]);
 });
 
 test("guarded mode refuses other schemes", async () => {

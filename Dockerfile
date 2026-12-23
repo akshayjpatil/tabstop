@@ -18,11 +18,13 @@ ENV NODE_ENV=production PORT=8080 TABSTOP_CHROMIUM_PATH=/usr/bin/chromium
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 COPY --from=build /app/dist ./dist
-# Sandbox note: Playwright launches Chromium with its own sandbox off by default, and
-# the sandbox generally cannot start under Docker's default seccomp profile. Pages you
-# audit are untrusted, so this container is the isolation boundary: it runs as a non-root
-# user, and a public deployment should also drop capabilities, limit memory/PIDs and
-# restrict outbound network access. Do not give it secrets or host mounts.
+# Sandbox note: tabstop keeps Chromium's own sandbox on by default, but that sandbox
+# generally cannot start under Docker's default seccomp profile, so this image opts out.
+# Pages you audit are untrusted, so this container is the isolation boundary: it runs as a
+# non-root user, and a public deployment should also drop capabilities, limit memory/PIDs and
+# restrict outbound network access. Do not give it secrets or host mounts. If your runtime
+# allows the sandbox, turn it back on with -e TABSTOP_NO_SANDBOX=0.
+ENV TABSTOP_NO_SANDBOX=1
 USER node
 EXPOSE 8080
 HEALTHCHECK CMD node -e "fetch('http://localhost:'+(process.env.PORT||8080)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

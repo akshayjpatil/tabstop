@@ -65,7 +65,8 @@ differentiators, in priority order:
   files to `dom`. Exit 0 pass, 1 gate failed, 2 usage/error.
 - `src/net.ts` — network guard: the HTTP server refuses private-network
   addresses unless `TABSTOP_ALLOW_PRIVATE_NETWORK=1`; stdio and CLI allow them.
-- `TABSTOP_CHROMIUM_PATH` — Chromium binary for browser mode.
+- `TABSTOP_CHROMIUM_PATH` — Chromium binary for browser mode. Its sandbox stays on;
+  `TABSTOP_NO_SANDBOX=1` is the only opt-out (root, containers). Never drop it silently.
 - `skills/tabstop/SKILL.md` — Agent Skill (agentskills.io spec).
 - `agents/tabstop.agent.md` — GitHub Copilot custom agent.
 

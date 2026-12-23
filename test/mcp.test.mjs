@@ -12,6 +12,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { isolatedRunner } from "../dist/jobs.js";
 import { buildServer } from "../dist/mcp.js";
+import "./chromium.mjs";
 
 const cwd = fileURLToPath(new URL("..", import.meta.url));
 const TOOLS = ["audit_html", "audit_url", "keyboard_walkthrough", "list_standards", "suggest_fixes"];

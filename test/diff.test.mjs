@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { diffFailures, diffKeyboard, toDiffMarkdown } from "../dist/diff.js";
 import { auditUrlBrowser } from "../dist/browser.js";
+import { skipReason } from "./chromium.mjs";
 
 const cwd = fileURLToPath(new URL("..", import.meta.url));
 const MENU = join(cwd, "examples/menu");
@@ -183,7 +184,7 @@ test("a page only partly walked in both versions is not a pass", () => {
 let unavailable = null;
 beforeAll(async () => {
   try { await auditUrlBrowser(pathToFileURL(join(MENU, "before.html")).href); }
-  catch (e) { if (e.code !== "BROWSER_UNAVAILABLE") throw e; unavailable = `no browser available: ${e.message}`; }
+  catch (e) { unavailable = skipReason(e); }
 });
 const browserTest = (name, fn) => test(name, { timeout: 150_000 }, async t => unavailable ? t.skip(unavailable) : fn(t));
 
