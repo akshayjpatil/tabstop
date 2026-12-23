@@ -740,8 +740,8 @@ class KeyboardWalk {
 
   constructor(private page: Page, private cdp: CDPSession, private deadline: number) {}
 
-  addIssue(rule: string, severity: Severity, wcag: string, message: string, selector: string, fix: string, html?: string) {
-    this.issues.push({ id: `kb-${++this.count}`, rule, severity, wcag, message, selector, fix, source: "tabstop", ...(html ? { html } : {}) });
+  addIssue(rule: string, severity: Severity, wcag: string, message: string, selector: string, fix: string, html?: string, name?: string) {
+    this.issues.push({ id: `kb-${++this.count}`, rule, severity, wcag, message, selector, fix, source: "tabstop", ...(html ? { html } : {}), ...(name ? { name } : {}) });
   }
 
   // --- Reading focus ---
@@ -1026,7 +1026,7 @@ function reportUnreachable(walk: KeyboardWalk, prefix: string, m: Missed) {
   };
   if (m.kind === "quiet") return;
   const [message, fix] = text[m.kind];
-  walk.addIssue("keyboard-unreachable", m.strong ? "critical" : "serious", "2.1.1 Keyboard", message, prefix + m.selector, fix, m.html);
+  walk.addIssue("keyboard-unreachable", m.strong ? "critical" : "serious", "2.1.1 Keyboard", message, prefix + m.selector, fix, m.html, m.name);
 }
 
 // ---------------------------------------------------------------------------

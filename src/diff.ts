@@ -106,16 +106,36 @@ function movedPairs(pairs: Pair[], circular: boolean): Pair[] {
   return inNewOrder.filter(pair => !still.has(pair));
 }
 
-/** The issues of the new page that the old page did not have. Matched by selector or markup, one for one. */
-function newIssues(before: Issue[], after: Issue[], same: (a: Issue, b: Issue) => boolean): Issue[] {
+type Same = (a: Issue, b: Issue) => boolean;
+
+/** The issues of the new page that the old page did not have, matched one for one. Each way of matching
+ *  is tried on every issue before the next, looser one. */
+function newIssues(before: Issue[], after: Issue[], ...passes: Same[]): Issue[] {
   const old = [...before];
-  return after.filter(issue => {
+  return passes.reduce((fresh, same) => fresh.filter(issue => {
     const i = old.findIndex(o => same(o, issue));
     if (i < 0) return true;
     old.splice(i, 1);
     return false;
-  });
+  }), after);
 }
+
+const sameKey = (key: (i: Issue) => unknown[] | null): Same => (a, b) => {
+  const k = key(a);
+  return k !== null && JSON.stringify(k) === JSON.stringify(key(b));
+};
+
+/** A new mouse-only control often takes the selector of the one it replaces, so what a control is called
+ *  comes first, then its markup. A selector is trusted on its own only when it is made of ids. */
+const CONTROL_KEYS: ((i: Issue) => unknown[] | null)[] = [
+  i => (i.name ? [i.name, i.html, i.selector] : null),
+  i => (i.name ? [i.name, i.html] : null),
+  i => (i.name ? [i.name, i.selector] : null),
+  i => (i.name ? [i.name] : null),
+  i => (/^#\S+( >>> #\S+)*$/.test(i.selector) ? [i.selector] : null),
+  i => (!i.name && i.html ? [i.html] : null),
+];
+const SAME_CONTROL = CONTROL_KEYS.map(sameKey);
 
 export function diffKeyboard(before: AuditReport, after: AuditReport): KeyboardDiff {
   const pairs = match(before.tabOrder, after.tabOrder);
@@ -126,7 +146,6 @@ export function diffKeyboard(before: AuditReport, after: AuditReport): KeyboardD
   const added = after.tabOrder.filter(s => !matchedNew.has(s));
 
   const of = (report: AuditReport, rule: string) => report.issues.filter(i => i.rule === rule);
-  const sameElement = (a: Issue, b: Issue) => a.selector === b.selector || (!!a.html && a.html === b.html);
   // A trap is the same one if it holds any of the same controls; a worse one is new.
   const oldSelector = new Map(pairs.map(p => [p[1].selector, p[0].selector]));
   const trapped = newIssues(of(before, "keyboard-trap"), of(after, "keyboard-trap"),
@@ -155,7 +174,7 @@ export function diffKeyboard(before: AuditReport, after: AuditReport): KeyboardD
     renamed: pairs.filter(([a, b]) => a.name !== b.name).map(([a, b]) => ({ selector: b.selector, from: a.name, to: b.name })),
     focusLost: after.tabOrder.filter(s => s.focusVisible === false && matchedNew.get(s)?.focusVisible !== false),
     trapped,
-    unreachable: newIssues(of(before, "keyboard-unreachable"), of(after, "keyboard-unreachable"), sameElement),
+    unreachable: newIssues(of(before, "keyboard-unreachable"), of(after, "keyboard-unreachable"), ...SAME_CONTROL),
     notChecked: newGaveUp ? unseen : [],
     notes,
   };

@@ -88,6 +88,23 @@ test("a new mouse-only control fails", () => {
   assert.deepEqual(diffFailures(d), ["unreachable"]);
 });
 
+const mouseOnly = (name, selector, html = "<div>") => issue("keyboard-unreachable", selector, { name, html });
+const unreachableNames = (before, after) =>
+  diffKeyboard(report(["A"], { issues: before }), report(["A"], { issues: after })).unreachable.map(i => i.name);
+
+test("a different mouse-only control in the same place is new", () => {
+  const share = at => mouseOnly("Share it", at), checkout = mouseOnly("Checkout", "div:nth-of-type(1)");
+  assert.deepEqual(unreachableNames([share("div:nth-of-type(1)")], [checkout]), ["Checkout"]);
+  // Inserted in front, the new control takes the old one's selector. The new one is still the one named.
+  assert.deepEqual(unreachableNames([share("div:nth-of-type(1)")], [checkout, share("div:nth-of-type(2)")]), ["Checkout"]);
+});
+
+test("a mouse-only control that only moved, or kept its id, is not new", () => {
+  assert.deepEqual(unreachableNames([mouseOnly("Share", "div:nth-of-type(1)")], [mouseOnly("Share", "div:nth-of-type(2)")]), []);
+  assert.deepEqual(unreachableNames([mouseOnly("Share", "#cta")], [mouseOnly("Share this", "#cta")]), []);
+  assert.deepEqual(unreachableNames([mouseOnly("", "div.a", '<div class="a">')], [mouseOnly("", "div.b", '<div class="a">')]), []);
+});
+
 test("a walk that gave up never counts as a pass, nor as proof of loss", () => {
   const d = diffKeyboard(report(["A", "B"]), report(["A"], { walkEnd: "capped" }));
   assert.equal(d.complete, false);
@@ -196,6 +213,26 @@ browserTest("the walk records what a diff needs: link targets, trap members and 
     assert.equal(r.tabOrder.find(s => s.name === "Next").hint, "href=/next");
     assert.deepEqual(r.issues.find(i => i.rule === "keyboard-trap").cycle, ["#one", "#two"]);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+const onPages = async (before, after) => {
+  const dir = await mkdtemp(join(tmpdir(), "tabstop-pages-"));
+  const page = body => `<!doctype html><html lang="en"><head><title>T</title></head><body><main><h1>T</h1><a href="/a">A</a>${body}</main></body></html>`;
+  try {
+    const reports = [];
+    for (const [i, body] of [before, after].entries()) {
+      await writeFile(join(dir, `${i}.html`), page(body));
+      reports.push(await auditUrlBrowser(pathToFileURL(join(dir, `${i}.html`)).href));
+    }
+    return diffKeyboard(...reports);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+};
+
+browserTest("a real mouse-only div swapped for another one fails the diff", async () => {
+  const div = text => `<div onclick="go()" style="cursor:pointer">${text}</div>`;
+  const d = await onPages(div("Share it"), div("Checkout"));
+  assert.deepEqual(diffFailures(d), ["unreachable"]);
+  assert.match(d.unreachable[0].message, /Checkout/);
 });
 
 test("diff usage errors exit 2", async () => {

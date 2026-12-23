@@ -4,6 +4,8 @@ export interface Issue {
   message: string; selector: string; html?: string; fix: string; source: "axe" | "tabstop";
   /** Keyboard traps only: the controls focus cycles through. */
   cycle?: string[];
+  /** Mouse-only controls only: the control's text or label, which tells it apart when a new one takes its place. */
+  name?: string;
   /** Set when a standard was chosen and this finding is on a criterion it does not reference. */
   outsideStandard?: boolean;
 }
