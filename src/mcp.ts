@@ -174,13 +174,18 @@ function createHttpServer(options: ServerOptions, allowedHosts: string[] | null)
 }
 
 export async function startMcp(mode: "stdio" | "http", port = envInt("PORT", 8080, 0, 65535)) {
-  if (mode === "stdio") { await buildServer().connect(new StdioServerTransport()); return; }
+  // Audits run in processes of their own, so that the server keeps answering and a cancelled audit really stops.
+  const limits = { max: envInt("TABSTOP_MAX_CONCURRENT_AUDITS", 2, 1, 100), timeoutMs: envInt("TABSTOP_AUDIT_TIMEOUT_MS", 130_000, 1000, 600_000) };
+  if (mode === "stdio") {
+    // The user's own machine and pages: allow large ones more memory than a shared server would.
+    await buildServer({ run: isolatedRunner({ ...limits, memoryMb: 2048 }) }).connect(new StdioServerTransport());
+    // Exiting, rather than dying of the signal, is what stops running audits.
+    for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal, () => process.exit());
+    return;
+  }
 
   const allowPrivateNetwork = process.env.TABSTOP_ALLOW_PRIVATE_NETWORK === "1";
-  const run = isolatedRunner({
-    max: envInt("TABSTOP_MAX_CONCURRENT_AUDITS", 2, 1, 100),
-    timeoutMs: envInt("TABSTOP_AUDIT_TIMEOUT_MS", 130_000, 1000, 600_000),
-  });
+  const run = isolatedRunner(limits);
   const bind = process.env.TABSTOP_HOST?.trim() || undefined;
   const names = (process.env.TABSTOP_ALLOWED_HOSTS ?? "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
   // Host checks stop DNS rebinding from web pages. A public server can sit behind any domain, so they are

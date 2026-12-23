@@ -58,7 +58,7 @@ differentiators, in priority order:
   Never turn the mapping into a pass/fail verdict.
 - `src/net.ts` — page fetching and the guard that keeps the hosted server off
   private networks (checked at connect time, on every redirect).
-- `src/jobs.ts` — runs HTTP-mode audits in time- and memory-limited child
+- `src/jobs.ts` — runs the MCP server's audits (stdio and HTTP) in time- and memory-limited child
   processes that are fully cleaned up.
 - `src/cli.ts` — `tabstop audit <url|file> [--mode auto|dom|browser] [--json]
   [--fix] [--min-score N]`, `tabstop diff <before> <after>`, `tabstop mcp [--http]`. URLs default to `auto`, local

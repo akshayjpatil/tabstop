@@ -16,7 +16,7 @@
   "exports": { ".": { "types": "./dist/engine.d.ts", "default": "./dist/engine.js" }, "./mcp": "./dist/mcp.js" },
   "files": ["dist", "skills", "agents", "plugin.json", "mcp.json", ".mcp.json", "gemini-extension.json", "server.json", "README.md", "LICENSE"],
   "scripts": {
-    "build": "tsc && chmod +x dist/cli.js",
+    "build": "tsc && node -e \"require('node:fs').chmodSync('dist/cli.js', 0o755)\"",
     "test": "npm run build && node --test \"test/*.test.mjs\"",
     "start": "node dist/cli.js mcp --http",
     "demo": "npm run build && node dist/cli.js audit test/fixtures/inaccessible.html; true",

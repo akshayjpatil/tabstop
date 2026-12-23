@@ -1,6 +1,5 @@
-/** How tool calls run their CPU- and browser-heavy work: in-process for stdio, or in a
- *  time- and memory-limited child process for the HTTP server, where the input is untrusted
- *  and a hostile page could otherwise freeze or exhaust the whole server. */
+/** How tool calls run their CPU- and browser-heavy work: in a time- and memory-limited child process,
+ *  because a heavy or hostile page could otherwise freeze or exhaust the whole server. */
 import { fork } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -97,6 +96,7 @@ function inChild(name: JobName, args: unknown[], timeoutMs: number, memoryMb: nu
       execArgv: [`--max-old-space-size=${memoryMb}`],
       serialization: "advanced",
       stdio: ["ignore", "ignore", "inherit", "ipc"],
+      windowsHide: true,
       detached: true, // Ctrl-C in a terminal must reach only the server, which lets running audits finish
     });
     const stopNow = () => { if (child.pid) killTree(child.pid); if (dir) try { rmSync(dir, removal); } catch { /* best effort */ } };

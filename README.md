@@ -134,8 +134,8 @@ below `--min-score`), `2` usage or runtime error.
 | `TABSTOP_ALLOW_PRIVATE_NETWORK=1` | Let the HTTP server audit private-network addresses. It refuses them by default; stdio and the CLI allow them |
 | `PORT`, `TABSTOP_HOST` | HTTP server port (8080) and bind address (all interfaces) |
 | `TABSTOP_ALLOWED_HOSTS` | Comma-separated `Host` allowlist for the HTTP server |
-| `TABSTOP_MAX_CONCURRENT_AUDITS` | HTTP server audits running at once (2); 10 more queue |
-| `TABSTOP_AUDIT_TIMEOUT_MS` | HTTP server limit per audit (130000) |
+| `TABSTOP_MAX_CONCURRENT_AUDITS` | MCP server audits running at once (2); 10 more queue |
+| `TABSTOP_AUDIT_TIMEOUT_MS` | MCP server limit per audit (130000) |
 
 ## Architecture
 

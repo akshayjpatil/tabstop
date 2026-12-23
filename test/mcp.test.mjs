@@ -66,6 +66,45 @@ test("MCP server initializes, lists tools, and audits HTML", async () => {
   } finally { proc.kill(); }
 });
 
+const HEAVY = '<a href="x">a</a>'.repeat(20000);
+/** Processes started by `pid`, read from /proc. */
+const childrenOf = async pid => (await readFile(`/proc/${pid}/task/${pid}/children`, "utf8")).split(" ").filter(Boolean);
+
+test("stdio: the server answers while it audits a heavy page, and a cancel stops the audit", { skip: process.platform !== "linux" && "reads /proc" }, async () => {
+  const proc = spawn("node", ["dist/cli.js", "mcp"], { cwd });
+  try {
+    await rpc(proc, init);
+    proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n" + JSON.stringify(call("audit_html", { html: HEAVY }, 7)) + "\n");
+    await new Promise(r => setTimeout(r, 800));
+    const t = Date.now();
+    await rpc(proc, { jsonrpc: "2.0", id: 8, method: "ping" });
+    assert.ok(Date.now() - t < 500, `ping took ${Date.now() - t} ms`);
+    assert.equal((await childrenOf(proc.pid)).length, 1, "the audit runs in a process of its own");
+    proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 7 } }) + "\n");
+    for (let i = 0; i < 50 && (await childrenOf(proc.pid)).length; i++) await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(await childrenOf(proc.pid), []);
+  } finally { proc.kill(); }
+});
+
+test("stdio: stopping the server stops its audits; closing its input lets them finish", { skip: process.platform !== "linux" && "reads /proc" }, async () => {
+  const start = html => { const proc = spawn("node", ["dist/cli.js", "mcp"], { cwd }); let out = ""; proc.stdout.on("data", d => { out += d; });
+    proc.stdin.write([init, { jsonrpc: "2.0", method: "notifications/initialized" }, call("audit_html", { html }, 7)].map(m => JSON.stringify(m) + "\n").join("")); return { proc, out: () => out }; };
+  const killed = start(HEAVY), piped = start("<img src=x>");
+  try {
+    let job;
+    for (let i = 0; i < 100 && !job; i++) { await new Promise(r => setTimeout(r, 50)); [job] = await childrenOf(killed.proc.pid); }
+    assert.ok(job);
+    killed.proc.kill("SIGTERM"); await once(killed.proc, "exit");
+    await new Promise(r => setTimeout(r, 200));
+    const stat = await readFile(`/proc/${job}/stat`, "latin1").catch(() => "gone"); // or a zombie, where nothing reaps orphans
+    assert.match(stat, /^gone$|\) Z /, "the job is stopped too");
+
+    piped.proc.stdin.end();
+    await once(piped.proc, "close");
+    assert.match(piped.out(), /image-alt/);
+  } finally { killed.proc.kill("SIGKILL"); piped.proc.kill("SIGKILL"); }
+});
+
 test("dist/mcp.js runs directly, also through a symlink in a path with spaces", async () => {
   const dir = await mkdtemp(join(tmpdir(), "tab stop "));
   await symlink(join(cwd, "dist/mcp.js"), join(dir, "server.js"));
