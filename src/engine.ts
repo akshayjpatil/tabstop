@@ -540,8 +540,27 @@ export const AXE_OPTIONS = {
   preload: false,
 };
 
+/** Rules about the page as a whole, which a component's HTML cannot satisfy. */
+const PAGE_RULES = new Set(["html-lang", "document-title", "heading-h1", "landmark-main"]);
+const AXE_PAGE_RULES = { "html-has-lang": { enabled: false }, "document-title": { enabled: false }, bypass: { enabled: false } };
+
+/** Whether the source is a page of its own: it has a doctype, or writes out <html>, <head> or <body>. */
+function isWholePage(html: string): boolean {
+  const nodes: any[] = parse(html, { sourceCodeLocationInfo: true }).childNodes;
+  const root = nodes.find(n => n.nodeName === "html");
+  return nodes.some(n => n.nodeName === "#documentType") || [root, ...(root?.childNodes ?? [])].some(n => n?.sourceCodeLocation?.startTag && /^(html|head|body)$/.test(n.nodeName));
+}
+
+/** Reports quote markup, so passwords are taken out of the document before anything reads it. */
+function removePasswords(root: ParentNode) {
+  for (const el of root.querySelectorAll("input,template")) {
+    if (el.localName === "template") removePasswords((el as HTMLTemplateElement).content);
+    else if (inputType(el) === "password") el.removeAttribute("value");
+  }
+}
+
 /** Runs axe-core inside the jsdom window. Throws if axe fails: a missing axe run must never look like a clean page. */
-async function axeChecks(dom: JSDOM, page: PageReader): Promise<{ issues: Issue[]; notes: string[]; elements: Map<Issue, Element> }> {
+async function axeChecks(dom: JSDOM, page: PageReader, wholePage: boolean): Promise<{ issues: Issue[]; notes: string[]; elements: Map<Issue, Element> }> {
   const window = dom.window as any;
   try {
     window.eval(axe.source);
@@ -551,7 +570,7 @@ async function axeChecks(dom: JSDOM, page: PageReader): Promise<{ issues: Issue[
       // jsdom has no layout or canvas, so these rules can only guess. The report notes say so.
       rules: { "color-contrast": { enabled: false }, "target-size": { enabled: false },
         // Only ever yields "needs review", which tabstop does not report, and is quadratic in form fields.
-        "form-field-multiple-labels": { enabled: false } } });
+        "form-field-multiple-labels": { enabled: false }, ...(wholePage ? {} : AXE_PAGE_RULES) } });
     const failedRules = (results.incomplete ?? []).filter((r: any) => r.error).map((r: any) => r.id);
     const notes = failedRules.length ? [`These axe-core rules crashed on this page and were not checked: ${failedRules.join(", ")}.`] : [];
     const issues = axeToIssues(results);
@@ -642,12 +661,15 @@ export async function auditHtml(html: string, target = "inline-html", url?: stri
   // A VirtualConsole with no listeners keeps jsdom's "Not implemented" and CSS parse noise off stderr.
   const dom = new JSDOM(withoutNoscript(html), { url: url || "https://example.invalid/", runScripts: "outside-only", pretendToBeVisual: true, virtualConsole: new VirtualConsole() });
   try {
+    removePasswords(dom.window.document);
     const page = new PageReader(dom.window.document);
-    const axeRun = await axeChecks(dom, page);
+    // What came from a URL is a page however little markup it has.
+    const wholePage = !!url || isWholePage(html);
+    const axeRun = await axeChecks(dom, page, wholePage);
     const facts = page.facts();
-    const own = withoutAxeDuplicates([...structureFindings(facts), ...domChecks(page)], axeRun.elements);
+    const own = withoutAxeDuplicates([...structureFindings(facts).filter(f => wholePage || !PAGE_RULES.has(f.issue.rule)), ...domChecks(page)], axeRun.elements);
     return buildReport({ target, mode: "dom", issues: [...own, ...axeRun.issues], structure: facts, tabOrder: describeTabStops(page),
-      notes: [...domModeNotes(page), ...axeRun.notes] });
+      notes: [...domModeNotes(page), ...(wholePage ? [] : ["This HTML has no doctype or <html> tag, so it was audited as a component: page title, language, <h1> and <main> were not checked."]), ...axeRun.notes] });
   } finally { dom.window.close(); }
 }
 

@@ -113,7 +113,8 @@ export function fixHtml(source: string): FixResult {
     if ((name === "a" || name === "area") && attr(el, "target")?.toLowerCase() === "_blank") {
       const rel = attr(el, "rel");
       const tokens = (rel ?? "").toLowerCase().split(/\s+/);
-      if (!tokens.includes("noopener") && !tokens.includes("noreferrer") && !isBound(el, "rel")) {
+      // rel="opener" is a deliberate request for the link back, which noopener would cut.
+      if (!tokens.includes("opener") && !tokens.includes("noopener") && !tokens.includes("noreferrer") && !isBound(el, "rel")) {
         const existing = tag.attrs.rel;
         // An unquoted {{ a b }} is several attributes to the parser; rewriting one would break it.
         if (existing && TEMPLATE_SYNTAX.test(source.slice(existing.start, existing.end)) && !/["']$/.test(source.slice(existing.start, existing.end))) {

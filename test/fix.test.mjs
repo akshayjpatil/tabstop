@@ -254,3 +254,9 @@ test("large and hostile inputs finish quickly", { timeout: 60_000 }, () => {
     assert.ok(performance.now() - start < 5000, `${src.slice(0, 20)} took ${performance.now() - start} ms`);
   }
 });
+
+test("a link that asks for rel=opener keeps its opener", () => {
+  unchanged(`<a href="/x" target="_blank" rel="opener">x</a>`);
+  unchanged(`<a href="/x" target="_blank" rel="nofollow OPENER">x</a>`);
+  assert.equal(out(`<a href="/x" target="_blank" rel="nofollow">x</a>`), `<a href="/x" target="_blank" rel="nofollow noopener">x</a>`);
+});

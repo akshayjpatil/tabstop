@@ -69,7 +69,8 @@ mode before reading anything into a missing finding.
 
 - **Keyboard** — the table above, plus positive-`tabindex` hijacks and unnamed stops.
 - **axe-core** WCAG 2.0/2.1/2.2 A+AA rules (roles, ARIA, names, contrast in browser mode…).
-- **Structure** — heading order, `<h1>`, landmarks, page title, `lang`.
+- **Structure** — heading order, `<h1>`, landmarks, page title, `lang`. HTML without a doctype, `<html>`, `<head>` or `<body>`
+  is audited as a component, so the page-level ones (title, `lang`, `<h1>`, `<main>`) are skipped, and the Notes say so.
 - **Forms & media** — label association, image alt, link purpose, accessible names.
 
 Score = 100 − 15·critical − 8·serious − 4·moderate − 1·minor (floor 0). It is a

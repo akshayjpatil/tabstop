@@ -154,3 +154,28 @@ test("pages with thousands of elements finish in seconds", async () => {
   assert.equal(new Set(of(r, "link-name").map(i => i.selector)).size, 3000);
   assert.ok(Date.now() - started < 30_000, `${Date.now() - started} ms`); // about 2 s; quadratic code takes minutes
 });
+
+test("a component is not blamed for what only a page can have", async () => {
+  const PAGE_RULES = ["html-lang", "html-has-lang", "document-title", "heading-h1", "landmark-main"];
+  for (const html of ["<button>Save</button>", "<!-- card --><div><h2>Card</h2><h3>Part</h3><a href='/x'>Prices</a></div>"]) {
+    const r = await auditHtml(html);
+    assert.deepEqual([r.issues, r.score], [[], 100], html);
+    assert.match(r.notes.join(" "), /component/);
+  }
+  // Its own problems still count.
+  assert.deepEqual((await auditHtml("<h2>a</h2><h4>b</h4><button></button>")).issues.map(i => i.rule).sort(), ["button-name", "heading-order"]);
+  // Anything that is a page by its markup, or was fetched as one, is judged as one.
+  for (const html of ["<html><body><button>Save</button></body></html>", "<!doctype html><button>Save</button>", "<body><button>Save</button></body>", "<head></head><button>Save</button>"]) {
+    const r = await auditHtml(html);
+    assert.equal(of(r, ...PAGE_RULES).length, 4, html);
+    assert.doesNotMatch(r.notes.join(" "), /component/);
+  }
+  assert.equal(of(await auditHtml("<button>Save</button>", "u", "https://a.test/"), ...PAGE_RULES).length, 4);
+});
+
+test("a password in the HTML never reaches the report", async () => {
+  const field = '<input type="PassWord" value="hunter2">';
+  for (const html of [field, page(field), `<html><body>${field}</body></html>`, `<html><body><template>${field}</template></body></html>`, `<a href="/">${field}</a>`])
+    assert.doesNotMatch(JSON.stringify(await auditHtml(html)), /hunter2/, html);
+  assert.match(JSON.stringify(await auditHtml('<input value="visible">')), /visible/, "other fields are quoted as written");
+});
