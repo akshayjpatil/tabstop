@@ -1033,6 +1033,7 @@ function reportUnreachable(walk: KeyboardWalk, prefix: string, m: Missed) {
   if (m.kind === "quiet") return;
   const [message, fix] = text[m.kind];
   walk.addIssue("keyboard-unreachable", m.strong ? "critical" : "serious", "2.1.1 Keyboard", message, prefix + m.selector, fix, m.html, m.name);
+  if (m.kind === "skipped") walk.issues[walk.issues.length - 1].fullWalkOnly = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1123,7 +1124,11 @@ async function auditPage(context: BrowserContext, url: string, guarded: boolean)
   if (walk.behindModal.length) walk.addIssue("modal-focus-escape", "moderate", "2.4.3 Focus Order",
     `A dialog marked aria-modal="true" is open, but Tab also reaches ${walk.behindModal.length} control(s) on the page behind it: ${walk.behindModal.slice(0, 3).join(", ")}${walk.behindModal.length > 3 ? ", …" : ""}.`,
     modals[0], "Open the dialog with <dialog>.showModal(), or add the inert attribute to the rest of the page while it is open. If the page is meant to stay usable, remove aria-modal.");
-  else if (modals.length && end === "complete") notes.push("A modal dialog was open, so only its contents were walked, not the page behind it.");
+  else if (modals.length && end === "complete" && (await call(main, "noteModals").catch(() => modals)).length) {
+    // Tab leaves a native modal for the browser's own controls, which looks like the end of the page.
+    end = "modal";
+    notes.push("A modal dialog was open, so only its contents were walked, not the page behind it.");
+  }
   const foreign = page.frames().length - frames.length;
   if (foreign > 0) notes.push(`${foreign} cross-origin or script-disabled iframe(s) were tabbed through where possible, but not checked by axe-core or for mouse-only controls.`);
   if (walk.unmeasured) notes.push(`Focus visibility could not be determined at ${walk.unmeasured} tab stop(s).`);

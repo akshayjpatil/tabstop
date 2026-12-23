@@ -6,6 +6,8 @@ export interface Issue {
   cycle?: string[];
   /** Mouse-only controls only: the control's text or label, which tells it apart when a new one takes its place. */
   name?: string;
+  /** Mouse-only controls only: set when just a walk of the whole page can find this, so its absence from a shorter one means nothing. */
+  fullWalkOnly?: boolean;
   /** Set when a standard was chosen and this finding is on a criterion it does not reference. */
   outsideStandard?: boolean;
 }

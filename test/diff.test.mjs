@@ -116,6 +116,44 @@ test("a mouse-only check that did not finish is not a pass", () => {
   }
 });
 
+test("the headline says what changed, and the gate is stated apart from it", () => {
+  const d = compare(["A", "B"], ["A"]);
+  const left = toDiffMarkdown(d, { failOn: [] });
+  assert.match(left, /^## ❌/);
+  assert.doesNotMatch(left, /No keyboard regressions/);
+  assert.match(left, /Check: passed.*not counted: lost/);
+  assert.match(toDiffMarkdown(d, { failOn: ["trapped"] }), /^## ❌[^]*Check: passed.*not counted: lost/);
+  assert.match(toDiffMarkdown(d), /Check: failed on lost\./);
+  // An added stop is not a regression, even for someone who chose to fail on it.
+  assert.match(toDiffMarkdown(compare(["A"], ["A", "B"]), { failOn: ["added"] }), /^## ✅[^]*Check: failed on added\./);
+  const partly = toDiffMarkdown(diffKeyboard(report(["A"]), report(["A"], { walkEnd: "modal" })), { failOn: ["lost"] });
+  assert.match(partly, /^## ⚠️[^]*Check: passed.*not counted: incomplete/);
+});
+
+const dark = name => stop(name, { focusVisible: false });
+test("problems the old walk could not have seen are listed as not compared, not as new", () => {
+  const issues = [mouseOnly("Share", "#share")];
+  const d = diffKeyboard(report(["OK"], { walkEnd: "modal" }), report(["A", dark("B")], { issues }));
+  assert.deepEqual([d.unreachable, d.focusLost], [[], []]);
+  assert.deepEqual([names(d.notCompared.focus), names(d.notCompared.unreachable)], [["B"], ["Share"]]);
+  assert.match(toDiffMarkdown(d), /Not compared[^]*#share/);
+  // Trapped: the old walk saw every clickable element, but not every stop.
+  const held = diffKeyboard(report(["A"], { walkEnd: "trap" }), report(["A", dark("B")], { issues: [...issues, { ...mouseOnly("Skipped", "#s"), fullWalkOnly: true }] }));
+  assert.deepEqual([names(held.unreachable), names(held.notCompared.unreachable), names(held.notCompared.focus)], [["Share"], ["Skipped"], ["B"]]);
+  const lost = diffKeyboard(report(["A"], { walkEnd: "lost" }), report(["A"], { issues }));
+  assert.deepEqual([lost.unreachable, names(lost.notCompared.unreachable)], [[], ["Share"]]);
+});
+
+test("problems the old walk did rule out are still new", () => {
+  const issues = [mouseOnly("Share", "#share")];
+  for (const walkEnd of ["complete", "modal"]) { // the same dialog was walked in full both times
+    const d = diffKeyboard(report(["A"], { walkEnd }), report(["A", dark("B")], { walkEnd, issues }));
+    assert.deepEqual([names(d.focusLost), names(d.unreachable), d.notCompared], [["B"], ["Share"], { focus: [], unreachable: [] }], walkEnd);
+  }
+  // A stop the old walk did reach is compared however that walk ended.
+  assert.deepEqual(names(diffKeyboard(report(["A"], { walkEnd: "trap" }), report([dark("A")])).focusLost), ["A"]);
+});
+
 test("a walk that gave up never counts as a pass, nor as proof of loss", () => {
   const d = diffKeyboard(report(["A", "B"]), report(["A"], { walkEnd: "capped" }));
   assert.equal(d.complete, false);
@@ -210,6 +248,7 @@ browserTest("diff passes a page against itself, and --fail-on picks what counts"
   const only = await cli(join(MENU, "before.html"), join(MENU, "after.html"), "--fail-on", "trapped");
   assert.equal(only.code, 0, only.out + only.err);
   assert.match(only.out, /Gadgets/);
+  assert.doesNotMatch(only.out, /No keyboard regressions/);
 });
 
 browserTest("the walk records what a diff needs: link targets, trap members and a mid-page start", async () => {
@@ -244,6 +283,13 @@ browserTest("a real mouse-only div swapped for another one fails the diff", asyn
   const d = await onPages(div("Share it"), div("Checkout"));
   assert.deepEqual(diffFailures(d), ["unreachable"]);
   assert.match(d.unreachable[0].message, /Checkout/);
+});
+
+browserTest("removing a dialog does not make the problems behind it new", async () => {
+  const behind = '<button style="outline:none" id="plain">Plain</button><div onclick="go()" style="cursor:pointer">Share it</div>';
+  const d = await onPages(`${behind}<dialog id="d"><button>OK</button></dialog><script>d.showModal()</script>`, behind);
+  assert.deepEqual([d.unreachable, d.focusLost], [[], []]);
+  assert.deepEqual([names(d.notCompared.unreachable), names(d.notCompared.focus)], [["Share it"], ["Plain"]]);
 });
 
 browserTest("a real page whose click listeners could not all be read is not a pass", async () => {

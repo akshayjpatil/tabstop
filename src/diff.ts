@@ -24,6 +24,8 @@ export interface KeyboardDiff {
   unreachable: Issue[];
   /** Stops of the old version that the unfinished new walk never got far enough to check. */
   notChecked: TabStop[];
+  /** Problems of the new version that may be old: the old version's walk never got to where they are. */
+  notCompared: { focus: TabStop[]; unreachable: Issue[] };
   notes: string[];
 }
 
@@ -158,6 +160,14 @@ export function diffKeyboard(before: AuditReport, after: AuditReport): KeyboardD
   const unchecked = sides.filter(([, report]) => report.mouseOnlyChecked === false);
   const complete = !GAVE_UP.includes(oldEnd) && !newGaveUp && newEnd !== "trap" && newEnd !== "modal" && !unchecked.length;
 
+  // The same dialog held both walks, so both saw all there was to see.
+  const oldSawAll = oldEnd === "complete" || (oldEnd === "modal" && newEnd === "modal");
+  // Clickable elements are searched for across the page however the walk ended, except behind a dialog.
+  const oldSearched = before.mouseOnlyChecked !== false && oldEnd !== "lost" && (oldEnd !== "modal" || newEnd === "modal");
+  const comparable = (i: Issue) => oldSearched && (oldSawAll || !i.fullWalkOnly);
+  const unfocused = after.tabOrder.filter(s => s.focusVisible === false && matchedNew.get(s)?.focusVisible !== false);
+  const mouseOnly = newIssues(of(before, "keyboard-unreachable"), of(after, "keyboard-unreachable"), ...SAME_CONTROL);
+
   const notes: string[] = [];
   if (GAVE_UP.includes(oldEnd) || newGaveUp) notes.push("A keyboard walk gave up before the end of the page, so this comparison is incomplete.");
   if (oldEnd === "trap" && newEnd === "trap" && !trapped.length) notes.push("Both versions have a keyboard trap. Controls after it were not compared.");
@@ -176,10 +186,11 @@ export function diffKeyboard(before: AuditReport, after: AuditReport): KeyboardD
     added,
     moved: movedPairs(pairs, !!(before.startsMidPage || after.startsMidPage)).map(([a, b]) => ({ name: b.name, selector: b.selector, from: a.index, to: b.index })),
     renamed: pairs.filter(([a, b]) => a.name !== b.name).map(([a, b]) => ({ selector: b.selector, from: a.name, to: b.name })),
-    focusLost: after.tabOrder.filter(s => s.focusVisible === false && matchedNew.get(s)?.focusVisible !== false),
+    focusLost: unfocused.filter(s => oldSawAll || matchedNew.has(s)),
     trapped,
-    unreachable: newIssues(of(before, "keyboard-unreachable"), of(after, "keyboard-unreachable"), ...SAME_CONTROL),
+    unreachable: mouseOnly.filter(comparable),
     notChecked: newGaveUp ? unseen : [],
+    notCompared: { focus: unfocused.filter(s => !oldSawAll && !matchedNew.has(s)), unreachable: mouseOnly.filter(i => !comparable(i)) },
     notes,
   };
 }
@@ -195,11 +206,14 @@ export function diffFailures(diff: KeyboardDiff, failOn: readonly FailKind[] = D
 }
 
 export function toDiffMarkdown(diff: KeyboardDiff, options: { label?: string; failOn?: readonly FailKind[] } = {}): string {
-  const failed = diffFailures(diff, options.failOn);
-  const headline = failed.some(k => k !== "incomplete") ? "❌ Keyboard access changed for the worse"
+  // The headline describes the page. What the caller chose to fail on is a separate matter.
+  const failed = diffFailures(diff, options.failOn), present = diffFailures(diff);
+  const uncounted = present.filter(k => !failed.includes(k));
+  const headline = present.some(k => k !== "incomplete") ? "❌ Keyboard access changed for the worse"
     : !diff.complete ? "⚠️ Incomplete comparison: only part of the page was checked" : "✅ No keyboard regressions found";
   const lines = [`## ${headline}${options.label ? `: ${inline(options.label)}` : ""}`, "",
-    `Tab stops: ${diff.before.stops} before, ${diff.after.stops} after. Before: ${code(diff.before.target)} · After: ${code(diff.after.target)}`, ""];
+    `Tab stops: ${diff.before.stops} before, ${diff.after.stops} after. Before: ${code(diff.before.target)} · After: ${code(diff.after.target)}`, "",
+    `Check: ${failed.length ? `failed on ${failed.join(", ")}` : "passed"}${uncounted.length ? ` (not counted: ${uncounted.join(", ")})` : ""}.`, ""];
 
   const table = (title: string, head: string[], rows: string[][]) => {
     if (!rows.length) return;
@@ -221,6 +235,8 @@ export function toDiffMarkdown(diff: KeyboardDiff, options: { label?: string; fa
   stops("Added", "Stop", diff.added);
   table("Renamed", ["Element", "Was", "Now"], diff.renamed.map(r => [tableCode(r.selector), inline(r.from) || "—", inline(r.to) || "—"]));
   stops("Not checked: the walk ended early", "Was stop", diff.notChecked);
+  stops("Not compared: no visible focus, but the old version's walk did not get here", "Stop", diff.notCompared.focus);
+  list("Not compared: mouse only, but the old version was not checked here", diff.notCompared.unreachable);
   if (diff.notes.length) lines.push("### Limits of this run", "", ...diff.notes.map(n => `- ${inline(n)}`), "");
   lines.push("_Automated keyboard comparison by [tabstop](https://github.com/akshayjpatil/tabstop). It does not replace testing with a keyboard and a screen reader._", "");
   return lines.join("\n");

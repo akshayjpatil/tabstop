@@ -84,7 +84,9 @@ can use. It exits `1` on any of these except added stops (`--fail-on` changes
 that). It exits `2` if nothing was found but only part of the page could be
 checked: the walk gave up, a trap or open dialog held it, or not every control
 could be checked for mouse-only access. A site that always opens a dialog on load
-needs `--fail-on` without `incomplete`.
+needs `--fail-on` without `incomplete`. The report's headline describes the page
+whatever `--fail-on` leaves out; its `Check:` line gives the result. A problem in a
+part the old version's walk did not reach is listed as not compared and does not fail.
 
 ```bash
 node dist/cli.js diff examples/menu/before.html examples/menu/after.html
