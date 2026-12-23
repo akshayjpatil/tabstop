@@ -43,3 +43,32 @@ Chromium, and refuses private-network targets unless
   Partner Center; needs a verified publisher identity.
 - **Poe / Grok** — phase 2 optional: Poe server bot wrapping the HTTP MCP;
   Grok marketplace listing when it opens to MCP tools.
+
+## LangChain (JavaScript)
+
+LangChain and LangGraph agents can use tabstop's tools through
+[`@langchain/mcp-adapters`](https://docs.langchain.com/oss/javascript/langchain/mcp).
+The adapter belongs in your project; tabstop does not depend on it.
+
+`npm i @langchain/mcp-adapters @langchain/core @langchain/langgraph`, then in an `.mjs` file:
+
+```js
+import { MultiServerMCPClient } from "@langchain/mcp-adapters";
+
+const client = new MultiServerMCPClient({
+  mcpServers: {
+    tabstop: { transport: "stdio", command: "npx", args: ["-y", "tabstop", "mcp"] },
+  },
+});
+
+const tools = await client.getTools(); // pass these to your agent
+
+// Or call one directly, with no model:
+const audit = tools.find((tool) => tool.name.endsWith("audit_html"));
+console.log(await audit.invoke({ html: '<img src="chart.png">' }));
+
+await client.close(); // after the agent has finished with the tools
+```
+
+Until the npm package is published, use the `node` command shown at the top of
+this page.
