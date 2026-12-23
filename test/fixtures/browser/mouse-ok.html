@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Reachable</title>
+<style>
+a, button, input { display: inline-block; min-height: 30px; min-width: 30px; margin: 4px }
+.p { cursor: pointer }
+</style></head>
+<body><main><h1>Reachable</h1>
+<div id="delegate"><p>Some text</p><button>In delegate</button></div>
+<div role="tablist" aria-label="Views"><button role="tab" aria-selected="true">T1</button><button role="tab" tabindex="-1">T2</button></div>
+<ul role="listbox" tabindex="0" aria-label="Pick" aria-activedescendant="o1"><li id="o1" role="option" onclick="x()">O1</li><li role="option" onclick="x()">O2</li></ul>
+<div role="toolbar" aria-label="Format"><button>B</button><button tabindex="-1">I</button></div>
+<fieldset><legend>Size</legend><label class="p" onclick="x()"><input type="radio" name="s" checked> S</label><label class="p"><input type="radio" name="s"> M</label></fieldset>
+<div class="p" onclick="x()"><h2>Card</h2><a href="#card">Card link</a></div>
+<a href="#card" tabindex="-1"><span>Card image</span></a>
+<button><span onclick="x()">Icon in button</span></button>
+<div onclick="event.stopPropagation()">Just a wrapper</div>
+<div role="button" tabindex="0" onclick="x()">Custom but focusable</div>
+<div role="button" aria-disabled="true">Disabled</div>
+<div onclick="x()" hidden>Hidden</div>
+<label>Qty <input type="text"><button tabindex="-1" aria-label="Increase">+</button></label>
+<section id="big"><p>A long section of prose that has a delegated or analytics click listener attached to it, but which is not itself a control.</p><p>More</p></section>
+<script>for (const id of ["delegate", "big"]) document.getElementById(id).addEventListener("click", () => track()); document.addEventListener("click", () => track()); document.body.addEventListener("click", () => track());</script>
+</main></body></html>

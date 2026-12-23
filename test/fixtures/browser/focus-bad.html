@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Focus hidden</title>
+<style>
+a, button, input { display: inline-block; min-height: 30px; min-width: 30px; margin: 4px }
+button { outline: none }
+#shadow { box-shadow: 0 2px 6px #000 }
+#transparent:focus { outline: 3px solid transparent }
+.clip { overflow: hidden; display: inline-block } .clip button { margin: 0; border: 0 } .clip button:focus { outline: 3px solid red }
+#offscreen { position: absolute; left: -999px }
+#ok:focus { outline: 3px solid blue }
+</style></head>
+<body><main><h1>Focus hidden</h1>
+<button id="shadow">Static shadow</button><button id="transparent">Transparent</button>
+<span class="clip"><button id="clipped">Clipped</button></span>
+<a id="offscreen" href="#x">Never shown</a>
+<button id="ok">Fine</button>
+</main></body></html>

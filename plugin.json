@@ -1,0 +1,17 @@
+{
+  "name": "tabstop",
+  "version": "0.1.0",
+  "description": "The accessibility agent that tabs through your page. WCAG 2.2 AA audits, keyboard tab-order walkthroughs, and safe deterministic fixes.",
+  "author": { "name": "Akshay Patil", "url": "https://github.com/akshayjpatil" },
+  "homepage": "https://github.com/akshayjpatil/tabstop",
+  "license": "MIT",
+  "keywords": ["accessibility", "a11y", "wcag", "mcp"],
+  "skills": "./skills/",
+  "mcpServers": "./mcp.json",
+  "interface": {
+    "displayName": "tabstop",
+    "shortDescription": "Accessibility audits that check your tab order, not just your DOM.",
+    "category": "Developer Tools",
+    "capabilities": ["Interactive", "Read", "Write"]
+  }
+}

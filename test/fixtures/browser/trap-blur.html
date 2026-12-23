@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Trap by refocus</title>
+<style>
+a, button, input { display: inline-block; min-height: 30px; min-width: 30px; margin: 4px }
+</style></head>
+<body><main><h1>Trap by refocus</h1>
+<a href="#a">Before</a><label>Code <input id="stuck"></label><a href="#b">After</a>
+<script>const s = document.getElementById("stuck"); s.addEventListener("blur", () => setTimeout(() => s.focus()));</script>
+</main></body></html>

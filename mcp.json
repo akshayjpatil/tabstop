@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "tabstop": { "command": "npx", "args": ["-y", "tabstop", "mcp"] }
+  }
+}

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Frames</title>
+<style>
+a, button, input { display: inline-block; min-height: 30px; min-width: 30px; margin: 4px }
+</style></head>
+<body><main><h1>Frames</h1>
+<button id="before">Before</button>
+<iframe id="same" title="Same origin" srcdoc="<html lang=en><title>s</title><style>button{outline:none;margin:20px}</style><button id=in1>In 1</button><button id=in2 style='outline:revert'>In 2</button><div onclick='x()' style='cursor:pointer'>Mouse in frame</div>"></iframe>
+<iframe id="cross" title="Cross origin" src="__CROSS__/heuristic-good.html"></iframe>
+<x-open></x-open><x-closed></x-closed>
+<label>When <input type="date" id="when"></label>
+<button id="end">End</button>
+<script>
+for (const [name, mode] of [["x-open", "open"], ["x-closed", "closed"]]) customElements.define(name, class extends HTMLElement {
+  constructor() { super(); this.attachShadow({ mode }).innerHTML = '<button class="s">Shadow 1</button><button class="s">Shadow 2</button>'; } });
+</script>
+</main></body></html>

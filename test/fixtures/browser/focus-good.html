@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Focus shown</title>
+<style>
+a, button, input { display: inline-block; min-height: 30px; min-width: 30px; margin: 4px }
+button, .wrap a { outline: none; border: 2px solid #ccc; background: #fff }
+#border:focus-visible { border-color: #000 }
+#bg:focus-visible { background: #ff0 }
+#deco { border: 0 } #deco:focus-visible { text-decoration: underline }
+#slow { transition: outline-color .4s; outline: 3px solid transparent } #slow:focus-visible { outline-color: #00f }
+#pseudo { position: relative } #pseudo:focus-visible::after { content: ''; position: absolute; inset: -4px; border: 2px solid red }
+.wrap { padding: 8px; display: inline-block } .wrap:focus-within { background: #0ff }
+.toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; min-width: 0; min-height: 0 }
+.toggle span { padding: 6px; border: 1px solid #000 } .toggle input:focus-visible + span { outline: 3px solid #00f }
+#caret { outline: none; border: 1px solid #000 }
+#script.focused { background: #0f0 }
+.menu ul { display: none } .menu:focus-within ul { display: block }
+.skip { position: absolute; left: -999px; min-height: 0 } .skip:focus { left: 0 }
+#far:focus ~ #status { background: red }
+</style></head>
+<body><main><h1>Focus shown</h1>
+<a class="skip" id="skip" href="#border">Skip</a>
+<button id="border">Border</button><button id="bg">Background</button><button id="deco">Decoration</button>
+<button id="slow">Transition</button><button id="pseudo">Pseudo</button>
+<span class="wrap"><a id="within" href="#w">Within</a></span>
+<label class="toggle"><input id="toggle" type="checkbox"><span>Toggle</span></label>
+<label>Name <input id="caret"></label>
+<button id="script">Script</button>
+<div class="menu"><a id="parent" href="#p">Products</a><ul><li><a id="child" href="#c">Child</a></li></ul></div>
+<button id="far">Far</button><p id="status" style="margin-top:200px;width:200px;height:40px">Status</p>
+<script>
+const b = document.getElementById("script");
+b.addEventListener("focus", () => b.classList.add("focused"));
+b.addEventListener("blur", () => b.classList.remove("focused"));
+</script>
+</main></body></html>
