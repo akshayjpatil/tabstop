@@ -18,6 +18,11 @@ test("self-closing slashes stay at the end of the tag", () => {
   assert.equal(out(`<img/>`), `<img alt="" ${TODO}/>`);
 });
 
+test("removing a tabindex in front of /> does not join the slash to an unquoted value", () => {
+  assert.equal(out(`<input type=checkbox tabindex="3"/>`), `<input type=checkbox />`);
+  assert.equal(out(`<a href=/docs tabindex="2"/>Docs</a>`), `<a href=/docs />Docs</a>`);
+});
+
 test("a > inside an attribute value does not split the tag", () => {
   assert.equal(out(`<img onerror="a>b" src=x>`), `<img onerror="a>b" src=x alt="" ${TODO}>`);
 });

@@ -157,8 +157,9 @@ function applySplices(source: string, splices: Splice[]): string {
 /** Delete an attribute along with the whitespace in front of it. */
 function removal(source: string, { start, end }: Range): Splice {
   while (/\s/.test(source[start - 1])) start--;
-  // Keep a separator if the neighbours would otherwise run together.
-  return { start, end, text: /[\s/>]/.test(source[end]) ? "" : " " };
+  // Keep a separator if the neighbours would otherwise run together. That includes
+  // a following "/", which an unquoted value in front would swallow.
+  return { start, end, text: /[\s>]/.test(source[end]) ? "" : " " };
 }
 
 function appendRel(source: string, range: Range, value: string): Splice {
