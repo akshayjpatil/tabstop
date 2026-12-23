@@ -75,6 +75,17 @@ mode before reading anything into a missing finding.
 Score = 100 − 15·critical − 8·serious − 4·moderate − 1·minor (floor 0). It is a
 triage number, not a measure of conformance.
 
+## Standards and mandates
+
+```bash
+node dist/cli.js standards                                             # list them
+node dist/cli.js audit https://example.com --standard us-ada-title-ii  # map findings
+```
+
+The report marks which findings the chosen standard references and lists its
+dates and other duties. It is not a compliance determination or legal advice.
+Sources and their strength: [`docs/standards.md`](docs/standards.md).
+
 ## Fix mode
 
 `--fix` and `suggest_fixes` make deterministic edits to HTML:
@@ -121,7 +132,8 @@ flowchart LR
   M --> FIX
 ```
 
-Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`, `suggest_fixes`.
+Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`, `suggest_fixes`,
+`list_standards`.
 
 ## Install per platform
 

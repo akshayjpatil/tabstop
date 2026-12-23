@@ -12,6 +12,9 @@ When asked to review accessibility:
 1. Audit first with the tabstop MCP tools (`audit_url`, `audit_html`) or the
    CLI (`node dist/cli.js audit <target>` from a clone; `npx -y tabstop` once the
    package is published). Report the score and issues by severity.
+   If the user names a law, sector or country, pick a `standard` with
+   `list_standards` and relay the report's dates and other duties. Never say a
+   page is compliant.
 2. Use `keyboard_walkthrough` for keyboard/focus questions, in `browser` mode
    when Chromium is available. DOM mode only predicts tab order from markup;
    relay the report's Notes and never present an unmeasured check as passed.

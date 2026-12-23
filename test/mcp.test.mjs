@@ -14,7 +14,7 @@ import { isolatedRunner } from "../dist/jobs.js";
 import { buildServer } from "../dist/mcp.js";
 
 const cwd = fileURLToPath(new URL("..", import.meta.url));
-const TOOLS = ["audit_html", "audit_url", "keyboard_walkthrough", "suggest_fixes"];
+const TOOLS = ["audit_html", "audit_url", "keyboard_walkthrough", "list_standards", "suggest_fixes"];
 const init = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "0" } } };
 const call = (name, args, id = 1) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
 
