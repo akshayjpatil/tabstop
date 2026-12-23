@@ -1,0 +1,5 @@
+{
+  "servers": {
+    "tabstop": { "type": "stdio", "command": "npx", "args": ["-y", "tabstop", "mcp"] }
+  }
+}
