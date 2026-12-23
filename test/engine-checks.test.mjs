@@ -4,7 +4,7 @@ import { auditHtml, axeToIssues } from "../dist/engine.js";
 import { fixHtml } from "../dist/fix.js";
 
 const page = (body, head = "") => `<!doctype html><html lang="en"><head><title>t</title>${head}</head><body><main><h1>T</h1>${body}</main></body></html>`;
-const audit = (body, opts, head) => auditHtml(page(body, head), "t", undefined, opts);
+const audit = (body, head) => auditHtml(page(body, head), "t");
 const of = (r, ...rules) => r.issues.filter(i => rules.includes(i.rule));
 const count = async (body, ...rules) => of(await audit(body), ...rules).length;
 
@@ -18,9 +18,6 @@ test("axe WCAG tags parse to a criterion, nested targets to one selector", () =>
 });
 
 test("duplicates are dropped per element, not per rule family", async () => {
-  const axeIssues = [{ id: "axe-1", rule: "image-alt", severity: "critical", wcag: "WCAG 1.1.1", message: "m", selector: "#a", fix: "f", source: "axe" }];
-  const images = of(await audit('<img id="a" src="a"><img id="b" src="b">', { axeIssues }), "image-alt");
-  assert.deepEqual(images.map(i => `${i.source} ${i.selector}`).sort(), ["axe #a", "tabstop #b"]);
   // jsdom axe finds both; neither is reported twice.
   assert.equal(await count('<img id="a" src="a"><img id="b" src="b">', "image-alt"), 2);
   assert.equal(await count('<a href="/"></a>', "link-name", "accessible-name"), 1);
@@ -74,6 +71,35 @@ test("link and button names", async () => {
   assert.equal(await count('<a href="/" aria-label="Read more about pricing">Read more</a><button>More</button><a href="/" hidden>here</a>', "link-purpose"), 0);
 });
 
+test("names use titles and aria-labelledby inside the control, as the tab-order table does", async () => {
+  const good = [['<button><i title="Settings"></i></button>', "Settings"], ['<a href="/"><abbr title="Read me"></abbr></a>', "Read me"],
+    ['<button><svg aria-labelledby="cart"></svg></button><h2 id="cart">Open cart</h2>', "Open cart"], ['<a href="/"><span role="img" aria-labelledby="cart"></span></a><h2 id="cart">Cart</h2>', "Cart"],
+    ['<button><svg role="img" aria-label="Gear"></svg></button>', "Gear"], ['<button><span title="ignored">Text</span></button>', "Text"]];
+  for (const [html, name] of good) {
+    const r = await audit(html);
+    assert.equal(r.tabOrder[0].name, name, html);
+    assert.equal(of(r, "accessible-name").length, 0, html);
+  }
+  // Two elements that label each other must not recurse for ever.
+  assert.equal((await audit('<button aria-labelledby="b" id="a">A</button><button aria-labelledby="a" id="b">B</button>')).tabOrder[0].name, "B");
+});
+
+test("vague links are fine where a sentence or their own heading explains them", async () => {
+  for (const good of ['<article><h2>Pricing</h2><a href="/">Read more</a></article>', '<p>We changed our pricing plans. <a href="/">Read more</a></p>', '<ul><li><h3>Shoes</h3><p><a href="/">More</a></p></li></ul>',
+    '<div class="card"><h3>Shoes</h3><div><a href="/">More</a></div></div>', '<p><b>For the full guide</b> <a href="/"><em>click here</em></a></p>'])
+    assert.equal(await count(good, "link-purpose"), 0, good);
+  for (const bad of ['<p><a href="/">Click here</a></p>', '<div><a href="/a">click here</a> <a href="/b">Other link text here</a></div>', '<div><h1>Site</h1><a href="/">more</a></div>',
+    '<div><h2>One</h2><h2>Two</h2><a href="/">more</a></div>']) {
+    const found = of(await audit(bad), "link-purpose");
+    assert.deepEqual(found.map(i => i.severity), ["minor"], bad);
+  }
+});
+
+test("noscript content is ignored, also where its markup would end the head early", async () => {
+  const r = await auditHtml('<!doctype html><html lang="en"><head><noscript><img src="p"><h4>x</h4></noscript><title>Shop</title><script>"<noscript>"</script></head><body><noscript><a href="/" tabindex="3"></a></noscript><main><h1>Shop</h1></main></body></html>');
+  assert.deepEqual([r.issues.map(i => i.rule), r.tabOrder, r.structure.headings.length], [[], [], 1]);
+});
+
 test("headings and landmarks ignore hidden and overridden elements", async () => {
   assert.equal(await count("<h2>a</h2><h4>b</h4>", "heading-order"), 1);
   assert.equal(await count('<h2>a</h2><h4 hidden>b</h4><h5 role="presentation">c</h5><div role="heading" aria-level="3">d</div><h4>e</h4>', "heading-order"), 0);
@@ -104,15 +130,13 @@ test("focus-style heuristic is silent when focus stays visible or is unknowable"
     assert.equal(await count(`<style>${css}</style>${link}`, "focus-visible"), 0, css);
   assert.equal(await count(`<link rel="stylesheet" href="x.css"><style>a{outline:none}</style>${link}`, "focus-visible"), 0);
   assert.equal(await count('<style>*{outline:none}</style><label>Name <input></label>', "focus-visible"), 0, "text caret");
-  assert.equal(of(await audit(`<style>*{outline:none}</style>${link}`, { axeIssues: [] }), "focus-visible").length, 0, "measured by the browser instead");
 });
 
-test("notes state DOM-mode limits, but not for browser-collected results", async () => {
+test("notes state DOM-mode limits", async () => {
   assert.match((await audit("")).notes.join(), /colour contrast/);
   assert.ok((await audit("<iframe title=x></iframe>")).notes.some(n => /1 embedded frame/.test(n)));
-  assert.ok((await audit("", {}, "<style>body{visibility:hidden}</style>")).notes.some(n => /Do not rely/.test(n)));
+  assert.ok((await audit("", "<style>body{visibility:hidden}</style>")).notes.some(n => /Do not rely/.test(n)));
   assert.ok(!(await audit("")).notes.some(n => /Do not rely|embedded frame/.test(n)));
-  assert.deepEqual((await audit("", { axeIssues: [] })).notes, []);
 });
 
 test("jsdom does not write noise to the console", async t => {

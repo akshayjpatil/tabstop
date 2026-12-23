@@ -1,7 +1,8 @@
 import { JSDOM, VirtualConsole } from "jsdom";
 import axe from "axe-core";
+import { parse } from "parse5";
 import { fetchPage } from "./net.js";
-import type { AuditOptions, AuditReport, HtmlAuditOptions, Issue, Severity, TabStop } from "./types.js";
+import type { AuditOptions, AuditReport, Issue, Severity, TabStop } from "./types.js";
 
 export const VERSION = "0.1.0";
 const SEVERITY_ORDER: Record<Severity, number> = { critical: 0, serious: 1, moderate: 2, minor: 3 };
@@ -226,34 +227,40 @@ class PageReader {
     return [...positive, ...stops.filter(el => !((tabindexOf(el) ?? 0) > 0))];
   }
 
-  /** Text a screen reader would read inside a node. Never includes field values. */
-  text(node: Element, includeHidden = false): string {
+  /** Text a screen reader would read inside a node. Never includes field values.
+   *  `viaReference` is set while following aria-labelledby, which is not followed a second time. */
+  text(node: Element, includeHidden = false, viaReference = false): string {
+    const nameOf = (el: Element): string => (viaReference ? "" : this.referencedText(el)) || (this.ownLabel(el) ?? collect(el));
     const collect = (parent: Element): string => [...parent.childNodes].map(child => {
       if (child.nodeType === 3) return includeHidden || this.hasVisibility(parent) ? child.textContent || "" : "";
       if (child.nodeType !== 1) return "";
       const el = child as Element;
       if (!includeHidden && (!this.isRendered(el) || attr(el, "aria-hidden") === "true")) return "";
-      const text = this.ownLabel(el) ?? collect(el);
+      const own = nameOf(el);
+      // A title names an element that has nothing else, such as an icon.
+      const text = squash(own) ? own : NO_LABEL_TEXT.has(el.localName) ? "" : attr(el, "title");
       return INLINE.has(el.localName) ? text : ` ${text} `;
     }).join("");
-    return squash(this.ownLabel(node) ?? collect(node));
+    return squash(viaReference ? nameOf(node) : this.ownLabel(node) ?? collect(node));
+  }
+  private referencedText(el: Element): string {
+    return squash(attr(el, "aria-labelledby").split(" ").filter(Boolean)
+      .map(id => this.doc.getElementById(id)).filter(ref => ref !== null)
+      .map(ref => this.text(ref, !this.isVisible(ref), true)).join(" "));
   }
   /** Text that stands in for an element's content; null means "read the content". */
   private ownLabel(el: Element): string | null {
     const label = attr(el, "aria-label");
     if (label) return label;
     if (el.localName === "img") return attr(el, "alt") || attr(el, "title");
-    if (el.localName === "svg") return squash([...el.children].find(c => c.localName === "title")?.textContent || "");
+    if (el.localName === "svg") return squash(([...el.children].find(c => c.localName === "title") ?? el.querySelector("title"))?.textContent || "") || null;
     if (isButtonInput(el)) return attr(el, "value");
     return NO_LABEL_TEXT.has(el.localName) || isEditable(el) ? "" : null;
   }
 
   /** Accessible name, without the placeholder fallback (a placeholder is not a label). */
   label(el: Element): string {
-    const referenced = attr(el, "aria-labelledby").split(" ").filter(Boolean)
-      .map(id => this.doc.getElementById(id)).filter(ref => ref !== null)
-      .map(ref => this.text(ref, !this.isVisible(ref)));
-    return squash(referenced.join(" ")) || attr(el, "aria-label") || this.nativeLabel(el) || this.contentLabel(el) || attr(el, "title");
+    return this.referencedText(el) || attr(el, "aria-label") || this.nativeLabel(el) || this.contentLabel(el) || attr(el, "title");
   }
   private nativeLabel(el: Element): string {
     const labels = (this.labels.get(el) ?? []).filter(l => this.isExposed(l)).map(l => this.text(l));
@@ -293,6 +300,21 @@ class PageReader {
       const scoped = !role && /^(header|footer)$/.test(el.localName) && el.parentElement?.closest("article,aside,main,nav,section");
       return !scoped && this.isExposed(el);
     }).map(el => roleOf(el) || el.localName);
+  }
+
+  ref(el: Element) { return { selector: this.selector(el), html: el.outerHTML.slice(0, 200) }; }
+  facts(): PageFacts {
+    const { doc } = this;
+    const ref = (el: Element) => ({ el, ...this.ref(el) });
+    const landmarks = this.landmarks();
+    return {
+      root: ref(doc.documentElement), body: ref(doc.body), lang: attr(doc.documentElement, "lang"), title: doc.title.trim(),
+      headings: this.headings().map(({ el, level, text }) => ({ ...ref(el), level, text })), landmarks, hasMain: landmarks.includes("main"),
+      positiveTabindex: [...doc.querySelectorAll("[tabindex]")].filter(el => (tabindexOf(el) ?? 0) > 0 && this.isFocusable(el)).map(el => ({ ...ref(el), tabindex: tabindexOf(el)! })),
+      unconfirmedImages: [...doc.querySelectorAll("img[data-tabstop-todo]")].map(ref),
+      vagueLinks: [...doc.querySelectorAll("a[href]")].filter(el => ["", "link"].includes(roleOf(el)) && !attr(el, "aria-describedby") && this.isExposed(el) &&
+        VAGUE_LINK.test(this.label(el)) && !explainedByContext(el)).map(el => ({ ...ref(el), name: this.label(el) })),
+    };
   }
 }
 
@@ -393,41 +415,95 @@ function stopsWithoutFocusStyle(page: PageReader): Element[] {
 
 // ---------------------------------------------------------------- structural checks
 
-interface Finding { issue: Issue; el: Element; }
+export const VAGUE_LINK = /^(click here|here|read more|more|link)$/i;
 
-function structuralChecks(page: PageReader, measuredInBrowser: boolean): Finding[] {
+/** Does the text around a vague link say where it goes? True for a sentence it is part of, or a heading of its own section or card.
+ *  This function is also sent into live pages as source, so it must stay self-contained; `read` guards against
+ *  form fields whose name hides a DOM property. */
+export function explainedByContext(link: Element, read: <T extends Element>(el: T) => T = el => el): boolean {
+  const isPage = (el: Element) => read(el).matches('main,body,html,[role="main"]');
+  const isInline = (el: Element) => read(el).matches("a,abbr,b,bdi,bdo,cite,code,em,font,i,kbd,mark,q,s,small,span,strong,sub,sup,time,u,var");
+  let block: Element | null = read(link).parentElement;
+  while (block && isInline(block)) block = read(block).parentElement;
+  const textAround = (el: Element): string => [...read(el).childNodes].map(n => n.nodeType === 3 ? n.textContent
+    : n.nodeType === 1 && isInline(n as Element) && !read(n as Element).matches("a") ? textAround(n as Element) : " ").join("");
+  if (block && !isPage(block) && (textAround(block).match(/[\p{L}\p{N}]+/gu) ?? []).length >= 3) return true;
+
+  for (let box: Element | null = block; box && !isPage(box); box = read(box).parentElement) {
+    const headings = read(box).querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]');
+    if (!headings.length) continue;
+    // Other containers only count as a card when they hold a single heading that is not the page's own title.
+    return read(box).matches('section,article,li,[role="article"],[role="listitem"],[role="region"]') || (headings.length === 1 && !headings[0].matches("h1"));
+  }
+  return false;
+}
+
+/** Points at an element. `el` is only set when the page is being read in this process. */
+interface ElementRef { selector: string; html?: string; el?: Element; }
+/** What the structure checks need to know about a page, whether read through jsdom or in a live browser. */
+export interface PageFacts {
+  root: ElementRef; body: ElementRef; lang: string; title: string; hasMain: boolean;
+  headings: (ElementRef & { level: number; text: string })[];
+  landmarks: string[];
+  positiveTabindex: (ElementRef & { tabindex: number })[];
+  /** Images that `tabstop --fix` marked and nobody has confirmed since. */
+  unconfirmedImages: ElementRef[];
+  /** Links with a vague name and nothing around them that explains it. */
+  vagueLinks: (ElementRef & { name: string })[];
+}
+
+interface Finding { issue: Issue; el?: Element; }
+
+function structureFindings(facts: PageFacts): Finding[] {
+  const findings: Finding[] = [];
+  const add = (rule: string, severity: Severity, wcag: string, message: string, { el, selector, html }: ElementRef, fix: string) =>
+    findings.push({ el, issue: { id: `ts-${findings.length + 1}`, rule, severity, wcag, message, selector, ...(html ? { html } : {}), fix, source: "tabstop" } });
+
+  if (!facts.lang)
+    add("html-lang", "serious", "3.1.1 Language of Page", "<html> has no lang attribute; screen readers may use the wrong pronunciation.", facts.root, 'Add lang="en" (or the page language) to <html>.');
+  if (!facts.title)
+    add("document-title", "serious", "2.4.2 Page Titled", "Page has no <title>.", facts.root, "Add a descriptive <title>.");
+  if (!facts.headings.some(h => h.level === 1))
+    add("heading-h1", "moderate", "1.3.1 Info and Relationships", "No <h1> on the page.", facts.body, "Add one <h1> naming the page's main topic.");
+  let prev = 0;
+  for (const heading of facts.headings) {
+    if (prev && heading.level > prev + 1)
+      add("heading-order", "moderate", "1.3.1 Info and Relationships", `Heading level skips from h${prev} to h${heading.level}: "${heading.text.slice(0, 50)}".`, heading, `Use h${prev + 1} here, or restructure so levels increase by one.`);
+    prev = heading.level;
+  }
+  if (!facts.hasMain)
+    add("landmark-main", "moderate", "1.3.1 Info and Relationships", "No <main> landmark; screen-reader users cannot jump to the primary content.", facts.body, "Wrap the primary content in <main>.");
+  for (const img of facts.unconfirmedImages)
+    add("image-alt", "critical", "1.1.1 Non-text Content", "Image is still marked data-tabstop-todo: nobody has confirmed its alt text yet.", img,
+      'Write alt text describing the image, or keep alt="" if it is purely decorative, then remove the data-tabstop-todo attribute.');
+  for (const el of facts.positiveTabindex)
+    add("positive-tabindex", "serious", "2.4.3 Focus Order", `Positive tabindex="${el.tabindex}" hijacks the natural tab order and almost always breaks keyboard navigation.`, el,
+      'Remove the tabindex (use tabindex="0" only if the element is not natively focusable) and fix the DOM order instead.');
+  for (const link of facts.vagueLinks)
+    add("link-purpose", "minor", "2.4.4 Link Purpose (In Context)", `Link text "${link.name}" does not describe its destination, and no nearby sentence or heading explains it.`, link,
+      "Rewrite the link text to name the destination, e.g. \"Read the pricing guide\".");
+  return findings;
+}
+
+/** Structure issues for a live page, without those that axe already reported for the page as a whole. */
+export function pageFactIssues(facts: PageFacts, axeIssues: Issue[]): Issue[] {
+  const reported = new Set(axeIssues.filter(i => !i.selector.includes(">>>")).map(i => i.rule)); // not from inside an iframe
+  return structureFindings(facts).map(f => f.issue)
+    .filter(i => !(["html-lang", "document-title"].includes(i.rule) && AXE_EQUIVALENTS[i.rule].some(rule => reported.has(rule))));
+}
+
+/** Checks that axe covers in a live page. In DOM mode tabstop also runs its own, stricter versions. */
+function domChecks(page: PageReader): Finding[] {
   const { doc } = page;
   const findings: Finding[] = [];
   const add = (rule: string, severity: Severity, wcag: string, message: string, el: Element, fix: string) =>
-    findings.push({ el, issue: { id: `ts-${findings.length + 1}`, rule, severity, wcag, message, selector: page.selector(el), html: el.outerHTML.slice(0, 200), fix, source: "tabstop" } });
+    findings.push({ el, issue: { id: `tsd-${findings.length + 1}`, rule, severity, wcag, message, ...page.ref(el), fix, source: "tabstop" } });
   const exposed = (selector: string) => [...doc.querySelectorAll(selector)].filter(el => page.isExposed(el));
-
-  if (!attr(doc.documentElement, "lang"))
-    add("html-lang", "serious", "3.1.1 Language of Page", "<html> has no lang attribute; screen readers may use the wrong pronunciation.", doc.documentElement, 'Add lang="en" (or the page language) to <html>.');
-  if (!doc.title.trim())
-    add("document-title", "serious", "2.4.2 Page Titled", "Page has no <title>.", doc.documentElement, "Add a descriptive <title>.");
-
-  const headings = page.headings();
-  if (!headings.some(h => h.level === 1))
-    add("heading-h1", "moderate", "1.3.1 Info and Relationships", "No <h1> on the page.", doc.body, "Add one <h1> naming the page's main topic.");
-  let prev = 0;
-  for (const { el, level, text } of headings) {
-    if (prev && level > prev + 1)
-      add("heading-order", "moderate", "1.3.1 Info and Relationships", `Heading level skips from h${prev} to h${level}: "${text.slice(0, 50)}".`, el, `Use h${prev + 1} here, or restructure so levels increase by one.`);
-    prev = level;
-  }
-  if (!exposed('main,[role="main"]').length)
-    add("landmark-main", "moderate", "1.3.1 Info and Relationships", "No <main> landmark; screen-reader users cannot jump to the primary content.", doc.body, "Wrap the primary content in <main>.");
 
   for (const img of exposed("img:not([alt]):not([data-tabstop-todo])")) {
     if (["none", "presentation"].includes(roleOf(img)) || page.label(img)) continue;
     add("image-alt", "critical", "1.1.1 Non-text Content", "Image has no alt attribute.", img, 'Add alt text describing the image, or alt="" if purely decorative.');
   }
-  // `tabstop --fix` leaves this marker. Until a person removes it, the image is not fixed.
-  for (const img of doc.querySelectorAll("img[data-tabstop-todo]"))
-    add("image-alt", "critical", "1.1.1 Non-text Content", "Image is still marked data-tabstop-todo: nobody has confirmed its alt text yet.", img,
-      'Write alt text describing the image, or keep alt="" if it is purely decorative, then remove the data-tabstop-todo attribute.');
-
   for (const el of exposed("input,select,textarea")) {
     if (el.localName === "input" && (inputType(el) === "hidden" || inputType(el) === "image" || isButtonInput(el))) continue;
     if (!page.label(el))
@@ -435,24 +511,13 @@ function structuralChecks(page: PageReader, measuredInBrowser: boolean): Finding
         `Form control <${el.localName}${el.localName === "input" ? ` type="${inputType(el)}"` : ""}> has no associated label.`, el,
         "Add a <label for> pointing at this control's id (placeholder text is not a label).");
   }
-  for (const el of doc.querySelectorAll("[tabindex]")) {
-    const tabindex = tabindexOf(el) ?? 0;
-    if (tabindex > 0 && page.isFocusable(el)) add("positive-tabindex", "serious", "2.4.3 Focus Order",
-      `Positive tabindex="${tabindex}" hijacks the natural tab order and almost always breaks keyboard navigation.`, el,
-      'Remove the tabindex (use tabindex="0" only if the element is not natively focusable) and fix the DOM order instead.');
-  }
   for (const el of exposed("a[href],button")) {
-    const name = page.label(el);
-    if (!name)
+    if (!page.label(el))
       add("accessible-name", "critical", "4.1.2 Name Role Value / 2.4.4 Link Purpose",
         `<${el.localName}> has no accessible name; screen readers announce it as just "${el.localName === "a" ? "link" : "button"}".`, el,
         "Add visible text or an aria-label describing the action/destination.");
-    else if (el.localName === "a" && ["", "link"].includes(roleOf(el)) && /^(click here|here|read more|more|link)$/i.test(name) && !attr(el, "aria-describedby"))
-      add("link-purpose", "moderate", "2.4.4 Link Purpose (In Context)", `Link text "${name}" does not describe its destination on its own.`, el,
-        "Rewrite the link text to name the destination, e.g. \"Read the pricing guide\".");
   }
-  // The browser walkthrough measures focus styles for real, so the CSS guess is only for DOM mode.
-  const unstyled = measuredInBrowser ? [] : stopsWithoutFocusStyle(page);
+  const unstyled = stopsWithoutFocusStyle(page);
   if (unstyled.length)
     add("focus-visible", "serious", "2.4.7 Focus Visible",
       `CSS removes the focus outline (outline:none) with no :focus replacement on ${unstyled.length} tab stop(s) — keyboard users cannot see where they are.`, unstyled[0],
@@ -523,18 +588,10 @@ const AXE_EQUIVALENTS: Record<string, string[]> = {
 };
 
 /** Drop a tabstop finding only when axe reported the same problem on the same element. */
-function withoutAxeDuplicates(findings: Finding[], axeIssues: Issue[], elementOf: (issue: Issue) => Element | null | undefined): Issue[] {
-  const comparable = new Set(Object.values(AXE_EQUIVALENTS).flat());
+function withoutAxeDuplicates(findings: Finding[], axeElements: Map<Issue, Element>): Issue[] {
   const axeRulesOn = new Map<Element, Set<string>>();
-  for (const issue of axeIssues) {
-    const el = comparable.has(issue.rule) ? elementOf(issue) : null;
-    if (el) axeRulesOn.set(el, (axeRulesOn.get(el) ?? new Set()).add(issue.rule));
-  }
-  return findings.filter(({ issue, el }) => !AXE_EQUIVALENTS[issue.rule]?.some(rule => axeRulesOn.get(el)?.has(rule))).map(f => f.issue);
-}
-/** Finds an element from a selector that axe produced in a real browser. */
-function findElement(doc: Document, selector: string): Element | null {
-  try { return doc.querySelector(selector); } catch { return null; } // inside a frame or shadow root
+  for (const [issue, el] of axeElements) axeRulesOn.set(el, (axeRulesOn.get(el) ?? new Set()).add(issue.rule));
+  return findings.filter(({ issue, el }) => !AXE_EQUIVALENTS[issue.rule]?.some(rule => el && axeRulesOn.get(el)?.has(rule))).map(f => f.issue);
 }
 
 // ---------------------------------------------------------------- audits
@@ -555,20 +612,36 @@ function domModeNotes(page: PageReader): string[] {
   return notes;
 }
 
-export async function auditHtml(html: string, target = "inline-html", url?: string, opts: HtmlAuditOptions = {}): Promise<AuditReport> {
+export function buildReport(parts: Pick<AuditReport, "target" | "mode" | "issues" | "tabOrder" | "structure" | "notes">): AuditReport {
+  const issues = [...parts.issues].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
+  return { tool: "tabstop", version: VERSION, target: parts.target, mode: parts.mode, timestamp: new Date().toISOString(), ...scoreIssues(issues),
+    issues, notes: parts.notes, tabOrder: parts.tabOrder,
+    structure: { headings: parts.structure.headings.map(({ level, text }) => ({ level, text: text.slice(0, 80) })), landmarks: parts.structure.landmarks } };
+}
+
+/** Empties <noscript>, as a browser with scripts on does. Parsed as markup, a tracking pixel in one would even end the <head> early. */
+function withoutNoscript(html: string): string {
+  if (!/<noscript/i.test(html)) return html;
+  const cuts: [number, number][] = [];
+  const visit = (node: any) => {
+    const at = node.sourceCodeLocation;
+    if (node.nodeName === "noscript" && at?.startTag) cuts.push([at.startTag.endOffset, at.endTag?.startOffset ?? at.endOffset]);
+    for (const child of [...(node.childNodes ?? []), ...(node.content ? [node.content] : [])]) visit(child);
+  };
+  visit(parse(html, { sourceCodeLocationInfo: true, scriptingEnabled: true }));
+  return cuts.sort((a, b) => b[0] - a[0]).reduce((text, [from, to]) => text.slice(0, from) + text.slice(to), html);
+}
+
+export async function auditHtml(html: string, target = "inline-html", url?: string): Promise<AuditReport> {
   // A VirtualConsole with no listeners keeps jsdom's "Not implemented" and CSS parse noise off stderr.
-  const dom = new JSDOM(html, { url: url || "https://example.invalid/", runScripts: "outside-only", pretendToBeVisual: true, virtualConsole: new VirtualConsole() });
+  const dom = new JSDOM(withoutNoscript(html), { url: url || "https://example.invalid/", runScripts: "outside-only", pretendToBeVisual: true, virtualConsole: new VirtualConsole() });
   try {
-    const doc = dom.window.document;
-    const page = new PageReader(doc);
-    const axeRun = opts.axeIssues ? { issues: opts.axeIssues, notes: [], elements: null } : await axeChecks(dom, page);
-    const structural = withoutAxeDuplicates(structuralChecks(page, !!opts.axeIssues), axeRun.issues,
-      issue => axeRun.elements ? axeRun.elements.get(issue) : findElement(doc, issue.selector));
-    const issues = [...structural, ...axeRun.issues].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
-    const { score, summary } = scoreIssues(issues);
-    return { tool: "tabstop", version: VERSION, target, mode: "dom", timestamp: new Date().toISOString(),
-      score, summary, issues, notes: opts.axeIssues ? [] : [...domModeNotes(page), ...axeRun.notes], tabOrder: describeTabStops(page),
-      structure: { headings: page.headings().map(({ level, text }) => ({ level, text: text.slice(0, 80) })), landmarks: page.landmarks() } };
+    const page = new PageReader(dom.window.document);
+    const axeRun = await axeChecks(dom, page);
+    const facts = page.facts();
+    const own = withoutAxeDuplicates([...structureFindings(facts), ...domChecks(page)], axeRun.elements);
+    return buildReport({ target, mode: "dom", issues: [...own, ...axeRun.issues], structure: facts, tabOrder: describeTabStops(page),
+      notes: [...domModeNotes(page), ...axeRun.notes] });
   } finally { dom.window.close(); }
 }
 
