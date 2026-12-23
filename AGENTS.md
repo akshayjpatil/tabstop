@@ -18,11 +18,14 @@ to judge Knowbility's Accessibility Internet Rally 2027). License: MIT.
 
 "axe over MCP" is commoditized — Deque ships an official Axe MCP Server with a
 free plan, plus 6+ community servers. Automated scanners cover only ~30–40% of
-WCAG criteria and explicitly disclaim behavioral keyboard testing. tabstop's
+WCAG criteria. Free tools such as Telerik's Keylens already tab through pages in
+a real browser, so a keyboard walk alone is not unique to tabstop. tabstop's
 differentiators, in priority order:
 
-1. **Behavioral keyboard-walkthrough evidence** — real Tab sequence, visible
-   focus detection, focus traps/skips, positive-tabindex order.
+1. **Keyboard-walkthrough evidence** — real Tab sequence, visible focus
+   detection, focus traps/skips, positive-tabindex order. v0.2 adds a
+   before-and-after check of this walk on pull requests (`tabstop diff` and
+   the GitHub Action).
 2. **Deterministic applied fixes in the free core** — Deque paywalls remediation.
 3. **Packaged for every AI platform** — one MCP server + one Agent Skill +
    thin manifests, not just registry-listed.
@@ -131,15 +134,18 @@ node dist/cli.js audit https://example.com --json
 ## Roadmap (in order)
 
 1. Publish v0.1: npm, MCP Registry, Gemini topic, Glama, cursor.directory.
-2. Reviewed listings: OpenAI plugin directory, Claude directory, Cursor
+2. v0.2 (shipped): before-and-after keyboard check on pull requests
+   (`tabstop diff` and the GitHub Action). Keylens is only used to compare
+   results, not as a dependency.
+3. Reviewed listings: OpenAI plugin directory, Claude directory, Cursor
    Marketplace, GitHub MCP Registry, Docker MCP Catalog, Cline.
-3. Public HTTPS remote MCP host (Dockerfile ready) — unlocks ChatGPT,
+4. Public HTTPS remote MCP host (Dockerfile ready) — unlocks ChatGPT,
    Perplexity, reviewers. Add SSRF controls + OAuth dynamic client registration
    (Perplexity requires it).
-4. Browser-mode hardening: focus-trap detection in modals, screen-reader
-   announcement simulation.
-5. PR fix automation (audit → fix branch → tests → PR), hosted tier.
-6. Phase 2 platforms: Microsoft 365 Copilot (Partner Center), Poe, Grok.
+5. Browser-mode hardening: screen-reader announcement simulation. Modal focus
+   escape (2.4.3) is already checked.
+6. PR fix automation (audit → fix branch → tests → PR), hosted tier.
+7. Phase 2 platforms: Microsoft 365 Copilot (Partner Center), Poe, Grok.
 
 ## Launch assets (outside repo)
 
