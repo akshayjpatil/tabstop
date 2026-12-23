@@ -1066,7 +1066,9 @@ async function auditContent(page: Page, cdp: CDPSession, frames: Frame[], url: s
 }
 
 /** Reports what a mouse can use and Tab cannot. Whatever keeps this from being complete is said in the notes, never passed over. */
-async function checkMouseOnly(walk: KeyboardWalk, frames: Frame[], complete: boolean, notes: string[]) {
+/** False when a frame could not be checked, or only part of it was. */
+async function checkMouseOnly(walk: KeyboardWalk, frames: Frame[], complete: boolean, notes: string[]): Promise<boolean> {
+  let checked = true;
   const quiet: string[] = []; let quietTotal = 0;
   for (const frame of frames) {
     if (frame.isDetached()) continue;
@@ -1075,11 +1077,16 @@ async function checkMouseOnly(walk: KeyboardWalk, frames: Frame[], complete: boo
       const found = await call(frame, "unreachable", { complete });
       found.missed.forEach(m => reportUnreachable(walk, prefix, m));
       if (found.total > found.missed.length) notes.push(`${found.total} controls that a mouse can use but Tab never reaches were found; the first ${found.missed.length} are listed.`);
+      checked &&= found.finished;
       if (!found.finished) notes.push("The page is too large to compare every clickable element with the keyboard walk, so some mouse-only controls may be missing from this report.");
       quietTotal += found.quiet.total; quiet.push(...found.quiet.examples.map(e => prefix + e));
-    } catch { notes.push(`Mouse-only controls were not checked${frame.parentFrame() ? " in one of the iframes" : ""}: the page did not respond in time.`); }
+    } catch {
+      checked = false;
+      notes.push(`Mouse-only controls were not checked${frame.parentFrame() ? " in one of the iframes" : ""}: the page did not respond in time.`);
+    }
   }
   if (quietTotal) notes.push(`${quietTotal} element(s) that Tab does not reach have click listeners but do not look like controls (${quiet.slice(0, 3).join(", ")}). If clicking them does something for the user, make them keyboard accessible (WCAG 2.1.1); if it only records analytics, ignore this.`);
+  return checked;
 }
 
 async function auditPage(context: BrowserContext, url: string, guarded: boolean): Promise<AuditReport> {
@@ -1089,7 +1096,8 @@ async function auditPage(context: BrowserContext, url: string, guarded: boolean)
   const cdp = await context.newCDPSession(page);
   const { issues, structure } = await auditContent(page, cdp, frames, url, assertAllowed, notes);
 
-  if (!await noteListeners(cdp).catch(() => false)) notes.push("Not all click listeners could be read, so some mouse-only controls may be missing from this report.");
+  const listened = await noteListeners(cdp).catch(() => false);
+  if (!listened) notes.push("Not all click listeners could be read, so some mouse-only controls may be missing from this report.");
   const scanned = await Promise.all(frames.map(f => call(f, "collectCandidates").catch(() => false)));
   if (scanned.includes(false)) notes.push("The page is too large to look at every clickable element, so some mouse-only controls may be missing from this report.");
   const modals = await call(main, "noteModals").catch(() => []);
@@ -1103,7 +1111,8 @@ async function auditPage(context: BrowserContext, url: string, guarded: boolean)
     end = "lost";
     walk.notes.push(`The keyboard walk stopped after ${walk.stops.length} tab stop(s) because the page navigated or stopped responding. Later controls were not walked, and mouse-only controls were not checked.`);
   }
-  if (end !== "lost") await checkMouseOnly(walk, frames, end === "complete", notes);
+  const checked = end !== "lost" && await checkMouseOnly(walk, frames, end === "complete", notes);
+  const mouseOnlyChecked = checked && listened && !scanned.includes(false);
 
   if (walk.behindModal.length) walk.addIssue("modal-focus-escape", "moderate", "2.4.3 Focus Order",
     `A dialog marked aria-modal="true" is open, but Tab also reaches ${walk.behindModal.length} control(s) on the page behind it: ${walk.behindModal.slice(0, 3).join(", ")}${walk.behindModal.length > 3 ? ", …" : ""}.`,
@@ -1114,7 +1123,7 @@ async function auditPage(context: BrowserContext, url: string, guarded: boolean)
   if (walk.unmeasured) notes.push(`Focus visibility could not be determined at ${walk.unmeasured} tab stop(s).`);
 
   return { ...buildReport({ target: url, mode: "browser", issues: [...issues, ...limitPerRule(walk.issues, notes)],
-    tabOrder: walk.stops.map(({ key: _key, ...stop }) => stop), structure, notes: [...notes, ...walk.notes] }), walkEnd: end, startsMidPage: walk.startsMidPage };
+    tabOrder: walk.stops.map(({ key: _key, ...stop }) => stop), structure, notes: [...notes, ...walk.notes] }), walkEnd: end, startsMidPage: walk.startsMidPage, mouseOnlyChecked };
 }
 
 /** Real-browser audit: renders the page, runs axe-core in it, then physically tabs through it.

@@ -12,7 +12,8 @@ export const DEFAULT_FAIL_ON: FailKind[] = ["lost", "trapped", "focus", "unreach
 interface Side { target: string; stops: number; walkEnd: WalkEnd }
 export interface KeyboardDiff {
   tool: "tabstop"; version: string; before: Side; after: Side;
-  /** False when part of the page was not compared: a walk gave up, or the new version's walk was held by a trap or dialog. */
+  /** False when part of the page was not compared: a walk gave up, the new version's walk was held by a trap or
+   *  dialog, or either version was not fully checked for mouse-only controls. */
   complete: boolean;
   lost: TabStop[];
   added: TabStop[];
@@ -153,13 +154,16 @@ export function diffKeyboard(before: AuditReport, after: AuditReport): KeyboardD
       (b.cycle ?? [b.selector]).some(s => (a.cycle ?? [a.selector]).includes(oldSelector.get(s) ?? s)));
 
   // If only the old walk was held, everything it saw can still be checked against a full new walk.
-  const complete = !GAVE_UP.includes(oldEnd) && !newGaveUp && newEnd !== "trap" && newEnd !== "modal";
+  const sides = [["Before", before], ["After", after]] as const;
+  const unchecked = sides.filter(([, report]) => report.mouseOnlyChecked === false);
+  const complete = !GAVE_UP.includes(oldEnd) && !newGaveUp && newEnd !== "trap" && newEnd !== "modal" && !unchecked.length;
 
   const notes: string[] = [];
   if (GAVE_UP.includes(oldEnd) || newGaveUp) notes.push("A keyboard walk gave up before the end of the page, so this comparison is incomplete.");
   if (oldEnd === "trap" && newEnd === "trap" && !trapped.length) notes.push("Both versions have a keyboard trap. Controls after it were not compared.");
   if (oldEnd === "modal" || newEnd === "modal") notes.push("An open dialog keeps keyboard focus inside it, so controls behind it were not compared.");
-  for (const [side, report] of [["Before", before], ["After", after]] as const)
+  for (const [side] of unchecked) notes.push(`${side}: not every control was checked for mouse-only access, so a new one may be missed.`);
+  for (const [side, report] of sides)
     for (const note of report.notes) if (/focus|walk|Tab|dialog|iframe/i.test(note)) notes.push(`${side}: ${note}`);
   if (!before.tabOrder.length && !after.tabOrder.length) notes.push("Neither version has a tab stop. Check that the pages rendered.");
 

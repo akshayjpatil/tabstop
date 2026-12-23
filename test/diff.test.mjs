@@ -105,6 +105,16 @@ test("a mouse-only control that only moved, or kept its id, is not new", () => {
   assert.deepEqual(unreachableNames([mouseOnly("", "div.a", '<div class="a">')], [mouseOnly("", "div.b", '<div class="a">')]), []);
 });
 
+test("a mouse-only check that did not finish is not a pass", () => {
+  for (const [before, after] of [[{}, { mouseOnlyChecked: false }], [{ mouseOnlyChecked: false }, {}]]) {
+    const d = diffKeyboard(report(["A"], before), report(["A"], after));
+    assert.equal(d.complete, false);
+    assert.deepEqual(diffFailures(d), ["incomplete"]);
+    assert.match(toDiffMarkdown(d), /mouse-only/i);
+    assert.doesNotMatch(toDiffMarkdown(d), /✅/);
+  }
+});
+
 test("a walk that gave up never counts as a pass, nor as proof of loss", () => {
   const d = diffKeyboard(report(["A", "B"]), report(["A"], { walkEnd: "capped" }));
   assert.equal(d.complete, false);
@@ -233,6 +243,13 @@ browserTest("a real mouse-only div swapped for another one fails the diff", asyn
   const d = await onPages(div("Share it"), div("Checkout"));
   assert.deepEqual(diffFailures(d), ["unreachable"]);
   assert.match(d.unreachable[0].message, /Checkout/);
+});
+
+browserTest("a real page whose click listeners could not all be read is not a pass", async () => {
+  const many = `<script>for (let i = 0; i < 3001; i++) { const s = document.createElement("span"); s.hidden = true; s.addEventListener("click", () => i); document.body.append(s); }</script>`;
+  const d = await onPages("", many);
+  assert.equal(d.complete, false);
+  assert.deepEqual(diffFailures(d), ["incomplete"]);
 });
 
 test("diff usage errors exit 2", async () => {

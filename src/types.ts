@@ -29,6 +29,8 @@ export interface AuditReport {
   walkEnd?: WalkEnd;
   /** Browser mode only: the walk began part-way through the page (autofocus or #fragment) and wrapped. */
   startsMidPage?: boolean;
+  /** Browser mode only: false when the search for mouse-only controls failed or covered only part of the page. */
+  mouseOnlyChecked?: boolean;
   /** Present when the caller chose a standard. Never a compliance verdict. */
   standard?: import("./standards.js").StandardSummary;
 }
