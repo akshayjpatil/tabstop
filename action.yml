@@ -11,7 +11,7 @@ inputs:
   after:
     description: Instead of pages, the new version as a file or http(s) URL.
   base:
-    description: Commit to compare pages with. Default is the pull request's base.
+    description: Commit, branch or tag to compare pages with. Default is where the pull request left its base branch.
   fail-on:
     description: "Comma-separated: lost, trapped, focus, unreachable, reordered, incomplete, added, or none. Default is all but added."
 outputs:

@@ -50,6 +50,34 @@ function failOn() {
   return kinds;
 }
 
+const git = (...args) => execFileSync("git", ["-C", workspace, ...args], { stdio: ["ignore", "pipe", "pipe"] }).toString().trim();
+const attempt = work => { try { return work(); } catch { return undefined; } };
+const isShallow = () => git("rev-parse", "--is-shallow-repository") === "true";
+const commitOf = name => attempt(() => git("rev-parse", "--verify", "--quiet", `${name}^{commit}`));
+
+/** The SHA of a commit, branch or tag, fetched if this checkout does not have it. A fetched branch has no local name, only a SHA. */
+function resolveCommit(name) {
+  if (!/^[\w./~^-]+$/.test(name) || name.startsWith("-")) throw new Error(`Not a commit: ${name}`);
+  const known = commitOf(name);
+  if (known) return known;
+  // Limiting the depth in a full checkout would make it shallow for the rest of the job.
+  git("fetch", "--no-tags", ...(isShallow() ? ["--depth=1"] : []), "origin", name);
+  return git("rev-parse", "--verify", "FETCH_HEAD^{commit}");
+}
+
+/** Where the checked-out head of a pull request left its base branch. Undefined when the history needed cannot be had. */
+function mergeBase(pr) {
+  // base.sha can be older than what the branch has since merged in, so prefer the branch as it is now.
+  const tip = pr.base?.ref && attempt(() => {
+    git("fetch", "--no-tags", ...(isShallow() ? ["--unshallow"] : []), "origin", `refs/heads/${pr.base.ref}`, git("rev-parse", "HEAD"));
+    return git("rev-parse", "--verify", "FETCH_HEAD^{commit}");
+  });
+  for (const base of [tip, pr.base?.sha]) {
+    const found = base && attempt(() => git("merge-base", base, "HEAD"));
+    if (found) return found;
+  }
+}
+
 async function baseCommit() {
   if (input("BASE")) return input("BASE");
   const event = process.env.GITHUB_EVENT_PATH ? JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8")) : {};
@@ -57,8 +85,12 @@ async function baseCommit() {
   if (pr) {
     // The checkout is usually the merge of the pull request into a base that may be newer than
     // base.sha. Read the parents from the commit itself: a shallow clone hides them from rev-parse.
-    const parents = [...execFileSync("git", ["-C", workspace, "cat-file", "-p", "HEAD"]).toString().split("\n\n")[0].matchAll(/^parent (\w+)$/gm)].map(m => m[1]);
+    const parents = [...git("cat-file", "-p", "HEAD").split("\n\n")[0].matchAll(/^parent (\w+)$/gm)].map(m => m[1]);
     if (parents.length === 2 && parents[1] === pr.head?.sha) return parents[0];
+    // Otherwise it is the pull request's own head. What the base branch gained since is not this change's doing.
+    const fork = mergeBase(pr);
+    if (fork) return fork;
+    if (pr.base?.sha) console.log("::warning title=tabstop::No merge base was found, so pages are compared with the base branch itself. Changes made there since may be listed as if this pull request undid them. Check out with fetch-depth: 0 to avoid this.");
   }
   const sha = pr?.base?.sha ?? (/^0+$/.test(event.before ?? "") ? undefined : event.before);
   if (!sha) throw new Error("No base commit to compare with. Run on pull_request or push, or set the base input.");
@@ -81,16 +113,13 @@ async function compare(before, after, label, kinds) {
 }
 
 async function comparePages(pages, kinds) {
-  const git = (...args) => execFileSync("git", ["-C", workspace, ...args], { stdio: ["ignore", "pipe", "pipe"] }).toString().trim();
-  const sha = await baseCommit();
-  if (!/^[\w./~^-]+$/.test(sha) || sha.startsWith("-")) throw new Error(`Not a commit: ${sha}`);
+  const base = await baseCommit();
   const root = resolve(workspace, input("ROOT") || ".");
   if (!inside(workspace, root)) throw new Error("root must be inside the repository.");
   for (const page of pages) {
     if (!inside(root, resolve(workspace, page))) throw new Error(`${page} is outside the site root.`);
   }
-  // A shallow checkout does not have the base commit yet.
-  try { git("cat-file", "-e", `${sha}^{commit}`); } catch { git("fetch", "--no-tags", "--depth=1", "origin", sha); }
+  const sha = resolveCommit(base);
 
   const scratch = await mkdtemp(join(tmpdir(), "tabstop-base-")), old = join(scratch, "tree");
   const servers = [];

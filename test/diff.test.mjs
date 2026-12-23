@@ -366,6 +366,57 @@ browserTest("on a pull request's merge commit the action compares with the base 
   } finally { await rm(repo, { recursive: true, force: true }); repo = start; }
 });
 
+/** A remote whose main moved on (it dropped a link) after the pull request branched off, and `clone` of the pull request's head. */
+async function headCheckout(...cloneOptions) {
+  const dir = await mkdtemp(join(tmpdir(), "tabstop-head-")), origin = join(dir, "origin"), start = repo;
+  const page = links => `<!doctype html><html lang="en"><head><title>T</title></head><body><main><h1>T</h1>${links.map(l => `<a href="/${l}">${l}</a> `).join("")}</main></body></html>`;
+  await mkdir(origin);
+  repo = origin;
+  git("init", "-q", "-b", "main");
+  await writeFile(join(origin, "p.html"), page(["One"])); git("add", "."); git("commit", "-qm", "a");
+  git("checkout", "-q", "-b", "pr"); await writeFile(join(origin, "other.txt"), "x"); git("add", "."); git("commit", "-qm", "pr");
+  const head = git("rev-parse", "HEAD");
+  git("checkout", "-q", "main"); await writeFile(join(origin, "p.html"), page(["One", "Two"])); git("commit", "-qam", "main adds a link");
+  const tip = git("rev-parse", "HEAD");
+  repo = join(dir, "clone");
+  execFileSync("git", ["clone", "-q", ...cloneOptions, "--branch", "pr", pathToFileURL(origin).href, repo]);
+  git("checkout", "-q", "--detach"); // as actions/checkout leaves it
+  await writeFile(join(repo, "..event"), JSON.stringify({ pull_request: { base: { sha: tip, ref: "main" }, head: { sha: head } } }));
+  return { origin, async done() { repo = start; await rm(dir, { recursive: true, force: true }); } };
+}
+
+for (const [kind, ...options] of [["full"], ["shallow", "--depth=1", "--single-branch"]]) {
+  browserTest(`with the pull request's head checked out (${kind}), changes made on the base branch are not blamed on it`, async () => {
+    const at = await headCheckout(...options);
+    try {
+      const r = await action({ INPUT_PAGES: "p.html", GITHUB_EVENT_PATH: join(repo, "..event") });
+      assert.equal(r.code, 0, r.out + r.err);
+      assert.match(r.out, /Tab stops: 1 before, 1 after/);
+    } finally { await at.done(); }
+  });
+
+  browserTest(`the base input takes a branch name on a ${kind} checkout`, async () => {
+    const at = await headCheckout(...options);
+    try {
+      const r = await action({ INPUT_PAGES: "p.html", INPUT_BASE: "main" });
+      assert.equal(r.code, 1, r.out + r.err);
+      assert.match(r.out, /Tab stops: 2 before, 1 after/);
+      assert.equal(git("rev-parse", "--is-shallow-repository"), String(kind === "shallow"), "a full checkout stays full");
+    } finally { await at.done(); }
+  });
+}
+
+browserTest("without a merge base to be found, the action says what it compared with instead", async () => {
+  const at = await headCheckout("--depth=1", "--single-branch");
+  try {
+    git("fetch", "-q", "--depth=1", "origin", "main"); // the base commit is there, the history between them is not
+    await rm(at.origin, { recursive: true });
+    const r = await action({ INPUT_PAGES: "p.html", GITHUB_EVENT_PATH: join(repo, "..event") });
+    assert.match(r.out, /::warning[^\n]*merge base/);
+    assert.match(r.out, /Tab stops: 2 before, 1 after/);
+  } finally { await at.done(); }
+});
+
 test("the action refuses a missing page, a page outside the root, and no input", async () => {
   for (const env of [{}, { INPUT_PAGES: "site/nope.html", INPUT_BASE: base }, { INPUT_PAGES: "../x.html", INPUT_BASE: base },
     { INPUT_PAGES: "site/index.html" }]) {
