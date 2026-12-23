@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Aria modal</title>
+<style>
+a, button, input { display: inline-block; min-height: 30px; min-width: 30px; margin: 4px }
+#dlg { position: fixed; inset: 100px; background: #fff; border: 1px solid }
+</style></head>
+<body><main><h1>Aria modal</h1>
+<a href="#behind">Behind</a><div onclick="x()" style="cursor:pointer">Card behind</div>
+<div id="dlg" role="dialog" aria-modal="true" aria-label="Settings"><button id="m1">OK</button><button id="m2">Cancel</button></div>
+<script>
+const m1 = document.getElementById("m1"), m2 = document.getElementById("m2"); m1.focus();
+document.getElementById("dlg").addEventListener("keydown", e => { if (e.key === "Tab") { e.preventDefault(); (document.activeElement === m1 ? m2 : m1).focus(); } });
+</script>
+</main></body></html>

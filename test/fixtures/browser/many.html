@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Many</title>
+<style>
+a, button, input { display: inline-block; min-height: 30px; min-width: 30px; margin: 4px }
+</style></head>
+<body><main><h1>Many</h1>
+<div id="m"></div><script>document.getElementById("m").innerHTML = Array.from({ length: 230 }, (_, i) => `<a href="#${i}">Edit</a>`).join("");</script>
+</main></body></html>

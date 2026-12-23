@@ -3,50 +3,101 @@
 **The accessibility agent that tabs through your page.**
 *Scanners check your DOM. tabstop checks your tab order.*
 
-tabstop audits any URL or HTML file for WCAG 2.2 AA issues — and, unlike a
-static scanner, it walks the exact keyboard tab sequence, flags positive
-`tabindex` hijacks, unnamed stops, and (with a real browser) stops that show
-no visible focus indicator. Every issue ships with severity, WCAG criterion,
-element selector, and a concrete fix. A deterministic fix mode repairs the
-safe set without an LLM and flags the rest as TODO — it never invents alt text.
+tabstop opens your page in a real Chromium, presses Tab, and reports what a
+keyboard user actually meets: the order of the stops, controls Tab never
+reaches, keyboard traps, focus you cannot see and focus hidden behind other
+content. It also runs axe-core for WCAG 2.0/2.1/2.2 A+AA rules and its own
+structure checks. Every issue has a severity, WCAG criterion, element selector
+and suggested fix. A deterministic fix mode repairs a small safe set without an
+LLM; it never invents alt text or labels.
 
-One core, every platform: tabstop is **one MCP server + one Agent Skill**,
-packaged for ChatGPT/Codex, Claude, GitHub Copilot, Perplexity, Cursor,
-Gemini CLI, VS Code, Windsurf, Zed, Cline, Continue, Goose, and JetBrains.
+These are automated findings, not a compliance verdict. They cover only part of
+WCAG and do not replace manual testing or testing with disabled users.
+
+It ships as **one MCP server + one Agent Skill** with thin manifests for
+individual AI platforms.
 
 ## Quick start
 
-```bash
-npx -y tabstop audit https://example.com        # markdown report
-npx -y tabstop audit page.html --json           # structured JSON
-npx -y tabstop audit page.html --fix            # safe fixes, in place
-npx -y tabstop audit https://example.com --min-score 90   # CI gate
-```
+> **The `tabstop` npm package is not published yet.** Until it is, run from
+> source. Every `npx -y tabstop` command and config in this repo, including the
+> plugin and extension manifests, starts working only after publication.
 
-Demo against the bundled fixtures:
+Needs Node `^22.22.2 || ^24.15.0 || >=26.0.0`.
 
 ```bash
 git clone https://github.com/akshayjpatil/tabstop && cd tabstop
-npm ci && npm test
-node dist/cli.js audit test/fixtures/inaccessible.html   # score 0, 14 issues
-node dist/cli.js audit test/fixtures/accessible.html     # score 100
+npm ci && npm run build
+
+# Browser mode needs a Chromium. Point at one you have...
+export TABSTOP_CHROMIUM_PATH=/path/to/chrome-or-chromium
+# ...or download Playwright's: npx playwright-core install chromium
+
+node dist/cli.js audit https://example.com                     # markdown report
+node dist/cli.js audit test/fixtures/inaccessible.html --mode browser   # demo
+node dist/cli.js audit page.html --json                        # structured JSON
+node dist/cli.js audit page.html --fix                         # safe fixes, in place
+node dist/cli.js audit https://example.com --min-score 90      # CI gate
 ```
 
-See [`examples/sample-report.md`](examples/sample-report.md) for a real report.
+MCP client config from source:
+
+```json
+{ "mcpServers": { "tabstop": { "command": "node", "args": ["/absolute/path/to/tabstop/dist/cli.js", "mcp"] } } }
+```
+
+After publication, `npx -y tabstop audit https://example.com` replaces the
+clone, and the config becomes `"command": "npx", "args": ["-y", "tabstop", "mcp"]`.
+
+## Modes
+
+`--mode auto|dom|browser` on the CLI, or the `mode` argument of `audit_url` and
+`keyboard_walkthrough`. URLs default to `auto`, local files to `dom`.
+
+| | DOM mode | Browser mode |
+|---|---|---|
+| Needs Chromium | No | Yes |
+| Tab order | Predicted from the markup | Measured by pressing Tab |
+| Contrast | Not measured | axe-core, on the rendered page |
+| Keyboard trap (2.1.2), unreachable control (2.1.1), obscured focus (2.4.11) | Not measured | Checked |
+| Focus visibility, target size (2.5.8) | Source heuristic for `outline:none` only | Measured |
+
+Each report has a Notes section saying what was not measured. Check the report's
+mode before reading anything into a missing finding.
 
 ## What it checks
 
-- **Keyboard tab order** — focusable sequence per HTML spec, positive-`tabindex`
-  hijacks, unnamed stops; in browser mode (Playwright/Chromium installed) it
-  physically presses Tab and measures focus visibility + target size (WCAG 2.5.8).
-- **axe-core** WCAG 2.0/2.1/2.2 A+AA violations (contrast, roles, ARIA, names…).
+- **Keyboard** — the table above, plus positive-`tabindex` hijacks and unnamed stops.
+- **axe-core** WCAG 2.0/2.1/2.2 A+AA rules (roles, ARIA, names, contrast in browser mode…).
 - **Structure** — heading order, `<h1>`, landmarks, page title, `lang`.
 - **Forms & media** — label association, image alt, link purpose, accessible names.
-- **Focus style heuristic** — `outline:none` with no `:focus-visible` replacement.
 
-Score = 100 − 15·critical − 8·serious − 4·moderate − 1·minor (floor 0).
-Honest limit: automated checks catch roughly a third of WCAG. tabstop says so
-in every report workflow; pair it with a manual screen-reader pass.
+Score = 100 − 15·critical − 8·serious − 4·moderate − 1·minor (floor 0). It is a
+triage number, not a measure of conformance.
+
+## Fix mode
+
+`--fix` and `suggest_fixes` make deterministic edits to HTML:
+
+- Fills a missing `lang` only from a language the page already declares, cleans up positive `tabindex`, hardens `target="_blank"` links.
+- Labels a form control only from its placeholder text, never from `name`.
+- Flags images that lack `alt` with a TODO; they stay reported until described.
+- Leaves JSX, and HTML with template code inside tags, untouched and returns a TODO.
+- Refuses files that are not UTF-8 rather than damaging them.
+
+## Exit codes and environment
+
+Exit codes: `0` passed, `1` gate failed (a critical or serious issue, or a score
+below `--min-score`), `2` usage or runtime error.
+
+| Variable | Effect |
+|---|---|
+| `TABSTOP_CHROMIUM_PATH` | Chromium or Chrome binary for browser mode |
+| `TABSTOP_ALLOW_PRIVATE_NETWORK=1` | Let the HTTP server audit private-network addresses. It refuses them by default; stdio and the CLI allow them |
+| `PORT`, `TABSTOP_HOST` | HTTP server port (8080) and bind address (all interfaces) |
+| `TABSTOP_ALLOWED_HOSTS` | Comma-separated `Host` allowlist for the HTTP server |
+| `TABSTOP_MAX_CONCURRENT_AUDITS` | HTTP server audits running at once (2); 10 more queue |
+| `TABSTOP_AUDIT_TIMEOUT_MS` | HTTP server limit per audit (130000) |
 
 ## Architecture
 
@@ -66,13 +117,16 @@ flowchart LR
   Hosts --> S --> M --> ENG
   Hosts -. remote HTTPS .-> M
   CLI --> ENG
-  ENG -. if Chromium present .-> BR
+  ENG -. browser mode .-> BR
   M --> FIX
 ```
 
 Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`, `suggest_fixes`.
 
 ## Install per platform
+
+These use the npm package, so they need it to be published first (until then,
+use the from-source config above).
 
 **Any MCP client (local, stdio)** — the universal snippet:
 
@@ -81,27 +135,28 @@ Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`, `suggest_fixes`.
 ```
 
 **Remote (ChatGPT, Perplexity, hosted connectors)** — deploy the Dockerfile
-anywhere with HTTPS, then add `https://<your-host>/mcp` as a custom MCP
-connector. Perplexity: Settings → Connectors → Add custom connector → paste
-the URL (Streamable HTTP; OAuth dynamic client registration preferred when
-auth is enabled). ChatGPT: Settings → Connectors → add the same URL, or
-install the published plugin.
+(it includes Chromium) behind HTTPS, then add `https://<your-host>/mcp` as a
+custom MCP connector. Perplexity: Settings → Connectors → Add custom connector →
+paste the URL (Streamable HTTP). ChatGPT: Settings → Connectors → add the same
+URL. No public instance is hosted, and the server has no authentication; read
+the hosting notes in [`PUBLISHING.md`](PUBLISHING.md) first.
 
 | Platform | How |
 |---|---|
-| ChatGPT / Codex | Plugin (`plugin.json` + `skills/` + `mcp.json`) from the universal directory, or remote MCP URL |
+| ChatGPT / Codex | Plugin (`plugin.json` + `skills/` + `mcp.json`) or remote MCP URL (not submitted to the directory yet) |
 | Claude | `/plugin marketplace add akshayjpatil/tabstop`, or `claude mcp add tabstop -- npx -y tabstop mcp` |
 | GitHub Copilot | Plugin marketplace manifest in `.github/plugin/`, agent in `agents/tabstop.agent.md`, `.mcp.json` |
 | Perplexity | Custom MCP connector by remote URL (no public store) |
-| Cursor | Marketplace plugin, or deeplink: `cursor://anysphere.cursor-deeplink/mcp/install?name=tabstop&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInRhYnN0b3AiLCJtY3AiXX0=` |
+| Cursor | `.cursor-plugin/` (not in the Marketplace yet), or deeplink: `cursor://anysphere.cursor-deeplink/mcp/install?name=tabstop&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInRhYnN0b3AiLCJtY3AiXX0=` |
 | Gemini CLI / Antigravity | `gemini extensions install https://github.com/akshayjpatil/tabstop` (`gemini-extension.json`) |
 | VS Code | `.vscode/mcp.json` (included), or via the GitHub MCP Registry |
 | Windsurf / Devin, Zed, Cline, Continue, Goose, JetBrains | Paste the universal snippet into each client's MCP settings — see [`docs/platforms.md`](docs/platforms.md) |
 
 ## CI
 
-[`examples/pr-audit.yml`](examples/pr-audit.yml) fails a PR below a score
-threshold. This repo dogfoods it in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+[`examples/pr-audit.yml`](examples/pr-audit.yml) fails a PR on a low score.
+This repo runs its tests and audits its own fixture in
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ## Roadmap
 

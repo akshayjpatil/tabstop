@@ -33,20 +33,31 @@ differentiators, in priority order:
   (heading order/h1, landmarks, lang, title, image alt, form labels, accessible
   names, link purpose, positive tabindex, `outline:none` focus heuristic) +
   keyboard tab-order walkthrough. Output: score, severity, WCAG criterion,
-  selector, concrete fix per issue; JSON + markdown reports (`src/report.ts`).
-- `src/browser.ts` — optional Playwright adapter: physically tabs through the
-  page, measures focus visibility + 24px target size. Playwright is an
-  **optional dependency**; DOM mode (fetch + jsdom) is the always-working
-  fallback. Never make Playwright required.
-- `src/fix.ts` — deterministic fix mode only: lang attr, `alt=""` placeholders
-  flagged `data-tabstop-todo`, label association from placeholder/name,
-  positive-tabindex cleanup, `rel=noopener`. **Never invent alt text or
-  content.** No LLM key required anywhere in the core.
+  selector, concrete fix per issue, and Notes on what was not measured; JSON +
+  markdown reports (`src/report.ts`, shared shapes in `src/types.ts`).
+- `src/browser.ts` — optional Playwright adapter: runs axe in the real page,
+  presses Tab, and adds `keyboard-trap` (2.1.2), `keyboard-unreachable` (2.1.1),
+  `focus-obscured` (2.4.11), `modal-focus-escape` (2.4.3), measured focus-visible and target-size.
+  Playwright is an **optional dependency**; DOM mode (fetch + jsdom) is the
+  always-working fallback. Never make Playwright required.
+- `src/fix.ts` — deterministic fix mode only: lang copied from what
+  the page already declares (never a default), image TODO flags (still
+  reported until described), labels from placeholder text only (never `name`),
+  positive-tabindex cleanup, `rel=noopener`. JSX source is left untouched with a
+  TODO. **Never invent alt text or content.** No LLM key required in the core.
 - `src/mcp.ts` — MCP server, stdio + stateless Streamable HTTP (`$PORT/mcp`,
   `/health`). Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`,
   `suggest_fixes`.
-- `src/cli.ts` — `tabstop audit <url|file> [--json] [--fix] [--min-score N]`,
-  `tabstop mcp [--http]`.
+- `src/net.ts` — page fetching and the guard that keeps the hosted server off
+  private networks (checked at connect time, on every redirect).
+- `src/jobs.ts` — runs HTTP-mode audits in time- and memory-limited child
+  processes that are fully cleaned up.
+- `src/cli.ts` — `tabstop audit <url|file> [--mode auto|dom|browser] [--json]
+  [--fix] [--min-score N]`, `tabstop mcp [--http]`. URLs default to `auto`, local
+  files to `dom`. Exit 0 pass, 1 gate failed, 2 usage/error.
+- `src/net.ts` — network guard: the HTTP server refuses private-network
+  addresses unless `TABSTOP_ALLOW_PRIVATE_NETWORK=1`; stdio and CLI allow them.
+- `TABSTOP_CHROMIUM_PATH` — Chromium binary for browser mode.
 - `skills/tabstop/SKILL.md` — Agent Skill (agentskills.io spec).
 - `agents/tabstop.agent.md` — GitHub Copilot custom agent.
 
@@ -61,9 +72,14 @@ differentiators, in priority order:
 | Gemini CLI / Antigravity | `gemini-extension.json` (+ repo topic `gemini-cli-extension`) |
 | Official MCP Registry | `server.json` (`io.github.akshayjpatil/tabstop`) |
 | VS Code | `.vscode/mcp.json` |
+| npm | `package.json` (`version`, `mcpName`, `files`) |
 | Smithery / desktop bundle | `manifest.json` (MCPB), `scripts/build-mcpb.mjs` |
 | Perplexity | custom MCP connector by URL — steps in `docs/platforms.md` |
 | Windsurf/Zed/Cline/Continue/Goose/JetBrains | config snippets in `docs/platforms.md` |
+
+`npm test` includes the drift check (`scripts/check-manifests.mjs`): versions,
+`manifest.json` tool list, referenced paths, registry fields. It does not check
+descriptions or README prose. Add any new manifest file to its `MANIFESTS` list.
 
 Publishing plan (tiered: self-serve → reviewed → partner) is in
 `PUBLISHING.md`. Read it before submitting anywhere. Publish to the Official
@@ -89,17 +105,22 @@ MCP Registry first — Glama/PulseMCP/GitHub sync from it.
 ## Development
 
 ```bash
-npm test                                        # 4 tests, must all pass
-node dist/cli.js audit test/fixtures/inaccessible.html   # score 0, 14 issues
+npm test                                        # build + all tests, must pass
+npm run check:manifests                         # manifest drift (after a build)
+npm run bundle:mcpb                             # MCPB bundle + staged-server smoke test
+node dist/cli.js audit test/fixtures/inaccessible.html   # must report issues
 node dist/cli.js audit test/fixtures/accessible.html     # score 100
 node dist/cli.js audit https://example.com --json
 ```
 
-- TypeScript, Node 24. Build before running CLI from `dist/`.
-- Fixtures: `test/fixtures/accessible.html` (score 100, zero critical/serious)
-  and `inaccessible.html` (score 0, 14 issues, 9 rule families). New checks
-  need fixture coverage in both directions (catches the bad, passes the good).
-- CI (`.github/workflows/ci.yml`) runs tests + a dogfood audit. Keep it green.
+- TypeScript; supported Node `^22.22.2 || ^24.15.0 || >=26.0.0`. Build before
+  running the CLI from `dist/`.
+- Fixtures: `test/fixtures/accessible.html` (score 100) and `inaccessible.html`
+  (fails). New checks need fixture coverage in both directions (catches the bad,
+  passes the good).
+- CI (`.github/workflows/ci.yml`) tests on Node 22 and 24, dogfoods an audit,
+  builds the bundle, and has a browser job that sets `TABSTOP_CHROMIUM_PATH`.
+  Keep it green.
 - `examples/pr-audit.yml` is the reusable PR-audit workflow for consumers.
 
 ## Roadmap (in order)

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Repeated links</title>
+<style>
+a, button, input { display: inline-block; min-height: 30px; min-width: 30px; margin: 4px }
+</style></head>
+<body><main><h1>Repeated links</h1>
+<ul>
+<li>Alpha <a href="#1">Edit</a></li><li>Beta <a href="#2">Edit</a></li><li>Gamma <a href="#3">Edit</a></li>
+</ul>
+<label>Password <input type="password" value="hunter2secret"></label>
+<label>City <input id="city" value="typed-city"></label>
+<button aria-labelledby="ref">x</button><span id="ref">Save draft</span>
+<details><summary>More</summary><p>Body</p></details>
+<span role="switch" tabindex="0" aria-checked="false" aria-label="Dark mode">on</span>
+<button id="dup">One</button><button id="dup">Two</button>
+</main></body></html>

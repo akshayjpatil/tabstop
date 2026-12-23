@@ -1,71 +1,199 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { createServer } from "node:http";
+import { realpathSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { auditHtml, auditUrl, VERSION } from "./engine.js";
-import { fixHtml } from "./fix.js";
+import { VERSION } from "./engine.js";
+import { runInProcess, isolatedRunner, type RunJob } from "./jobs.js";
 import { toMarkdown } from "./report.js";
 
-export function buildServer(): McpServer {
+const KEYBOARD_RULES = new Set(["keyboard-trap", "keyboard-unreachable", "focus-obscured", "modal-focus-escape", "focus-visible", "positive-tabindex"]);
+const httpUrl = z.url({ protocol: /^https?$/, error: "url must be an absolute http:// or https:// URL" });
+const format = z.enum(["markdown", "json"]).default("markdown");
+const mode = z.enum(["auto", "dom", "browser"]).default("auto")
+  .describe("auto: use a real browser when one is available, else static DOM analysis. dom: never start a browser. browser: fail if no browser is available.");
+
+export interface ServerOptions {
+  /** false = refuse to audit loopback/private addresses (what the HTTP server uses). Default true. */
+  allowPrivateNetwork?: boolean;
+  /** Where the audit work runs. Default: in this process. */
+  run?: RunJob;
+}
+
+export function buildServer({ allowPrivateNetwork = true, run = runInProcess }: ServerOptions = {}): McpServer {
   const server = new McpServer({ name: "tabstop", version: VERSION });
   const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
+  const failure = (t: string) => ({ ...text(t), isError: true });
+  /** Turn a thrown error into a tool error the calling model can act on. */
+  const attempt = async (what: string, work: () => Promise<string>) => {
+    try { return text(await work()); }
+    catch (e) {
+      // Browser errors append a multi-line call log with terminal colours; the first line says what happened.
+      const reason = String((e as Error)?.message || e).replace(/\u001b\[[\d;]*m/g, "").split("\n")[0].slice(0, 500);
+      return failure(`${what} failed: ${reason}`);
+    }
+  };
+  // Every tool returns text and changes nothing; only the url tools reach outside this process.
+  const annotations = (openWorldHint: boolean) => ({ readOnlyHint: true, destructiveHint: false, openWorldHint });
 
   server.registerTool("audit_url", {
     title: "Audit a URL for accessibility",
     description: "Audit a live web page for WCAG 2.2 AA issues: axe-core violations, keyboard tab order, focus visibility, headings, landmarks, labels, alt text. Returns a markdown report with score, severity, WCAG criterion, selector, and a concrete fix per issue. Set format=json for structured output.",
-    inputSchema: { url: z.string().url(), format: z.enum(["markdown", "json"]).default("markdown") },
-  }, async ({ url, format }) => {
-    const r = await auditUrl(url);
-    return text(format === "json" ? JSON.stringify(r, null, 2) : toMarkdown(r));
-  });
+    inputSchema: { url: httpUrl, format, mode },
+    annotations: annotations(true),
+  }, ({ url, format, mode }, { signal }) => attempt(`Audit of ${url}`, async () => {
+    const r = await run("auditUrl", [url, { mode, allowPrivateNetwork }], signal);
+    return format === "json" ? JSON.stringify(r, null, 2) : toMarkdown(r);
+  }));
 
   server.registerTool("audit_html", {
     title: "Audit an HTML string for accessibility",
     description: "Audit raw HTML (e.g. a component's rendered output or a file's contents) for WCAG 2.2 AA issues with fixes. Returns markdown or JSON.",
-    inputSchema: { html: z.string(), format: z.enum(["markdown", "json"]).default("markdown") },
-  }, async ({ html, format }) => {
-    const r = await auditHtml(html);
-    return text(format === "json" ? JSON.stringify(r, null, 2) : toMarkdown(r));
-  });
+    inputSchema: { html: z.string(), format },
+    annotations: annotations(false),
+  }, ({ html, format }, { signal }) => attempt("Audit", async () => {
+    const r = await run("auditHtml", [html], signal);
+    return format === "json" ? JSON.stringify(r, null, 2) : toMarkdown(r);
+  }));
 
   server.registerTool("keyboard_walkthrough", {
     title: "Keyboard tab-order walkthrough",
-    description: "Return the exact sequence a keyboard user tabs through on a URL or HTML string, flagging positive tabindex, unnamed stops, and (in browser mode) stops with no visible focus indicator.",
-    inputSchema: { url: z.string().url().optional(), html: z.string().optional() },
-  }, async ({ url, html }) => {
-    if (!url && !html) return text("Provide either url or html.");
-    const r = url ? await auditUrl(url) : await auditHtml(html!);
-    const lines = r.tabOrder.map(t => `${t.index}. ${t.selector}${t.name ? ` "${t.name}"` : " (no accessible name!)"}${t.tabindex !== null && t.tabindex > 0 ? ` tabindex=${t.tabindex} (positive — breaks order)` : ""}${t.focusVisible === false ? " — NO VISIBLE FOCUS" : ""}`);
-    return text(`Tab order for ${r.target} (${r.mode} mode), ${r.tabOrder.length} stops:\n` + (lines.join("\n") || "No focusable elements."));
+    description: "Return the exact sequence a keyboard user tabs through on a URL or HTML string (give exactly one), flagging positive tabindex, unnamed stops, and (in browser mode) stops with no visible focus indicator, followed by the keyboard issues found. mode applies to url only; html is always analysed statically.",
+    inputSchema: { url: httpUrl.optional(), html: z.string().optional(), mode },
+    annotations: annotations(true),
+  }, async ({ url, html, mode }, { signal }) => {
+    if ((url === undefined) === (html === undefined)) return failure("Provide exactly one of url or html.");
+    return attempt("Keyboard walkthrough", async () => {
+      const r = url !== undefined ? await run("auditUrl", [url, { mode, allowPrivateNetwork }], signal) : await run("auditHtml", [html!], signal);
+      const stops = r.tabOrder.map(t => `${t.index}. ${t.selector}${t.name ? ` "${t.name}"` : " (no accessible name!)"}${t.tabindex !== null && t.tabindex > 0 ? ` tabindex=${t.tabindex} (positive — breaks order)` : ""}${t.focusVisible === false ? " — NO VISIBLE FOCUS" : ""}`);
+      const issues = r.issues.filter(i => KEYBOARD_RULES.has(i.rule)).map(i => `- [${i.severity}] ${i.rule} at ${i.selector}: ${i.message} Fix: ${i.fix}`);
+      return [
+        `Tab order for ${r.target} (${r.mode} mode), ${r.tabOrder.length} stops:`,
+        ...(stops.length ? stops : ["No focusable elements."]),
+        "", `Keyboard issues found: ${issues.length}`, ...issues,
+        ...(r.notes.length ? ["", "Notes:", ...r.notes.map(n => `- ${n}`)] : []),
+      ].join("\n");
+    });
   });
 
   server.registerTool("suggest_fixes", {
     title: "Apply safe deterministic accessibility fixes",
-    description: "Given HTML/JSX source, apply safe deterministic fixes (lang attribute, alt placeholders flagged TODO, label association from placeholder/name, positive-tabindex cleanup) and return the fixed source plus what changed and what still needs a human. Never invents alt text or labels.",
+    description: "Given HTML source, apply safe deterministic fixes (lang if the page already declares its language, alt placeholders flagged TODO, labels from placeholder text, positive-tabindex cleanup) and return the fixed source plus what changed and what still needs a human. Returns text only; no file is written. JSX is returned unchanged. Never invents alt text or labels.",
     inputSchema: { html: z.string() },
-  }, async ({ html }) => {
-    const { output, applied, todos } = fixHtml(html);
-    return text(JSON.stringify({ applied, todos, fixedHtml: output }, null, 2));
-  });
+    annotations: annotations(false),
+  }, ({ html }, { signal }) => attempt("Fixing", async () => {
+    const { output, applied, todos } = await run("fixHtml", [html], signal);
+    return JSON.stringify({ applied, todos, fixedHtml: output }, null, 2);
+  }));
   return server;
 }
 
-export async function startMcp(mode: "stdio" | "http", port = parseInt(process.env.PORT || "8080")) {
-  if (mode === "stdio") { await buildServer().connect(new StdioServerTransport()); return; }
-  // Stateless Streamable HTTP — what ChatGPT, Perplexity, and remote connectors speak.
-  const http = createServer(async (req, res) => {
-    if (req.url === "/health") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: true, name: "tabstop", version: VERSION })); return; }
-    if (req.url !== "/mcp") { res.writeHead(404).end(); return; }
-    const chunks: Buffer[] = []; for await (const c of req) chunks.push(c as Buffer);
-    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-    res.on("close", () => transport.close());
-    await buildServer().connect(transport);
-    await transport.handleRequest(req, res, body);
-  });
-  http.listen(port, () => console.error(`tabstop MCP (Streamable HTTP) listening on :${port}/mcp`));
+const MAX_BODY_BYTES = 4 * 1024 * 1024;
+const MAX_BATCH = 20;
+const SHUTDOWN_GRACE_MS = 10_000;
+const LOOPBACK_NAMES = ["localhost", "127.0.0.1", "[::1]"];
+
+/** A whole number from the environment; unset or empty means the default. */
+function envInt(name: string, fallback: number, min: number, max: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${name} must be a whole number from ${min} to ${max}, not "${raw}".`);
+  return n;
 }
-if (import.meta.url === `file://${process.argv[1]}`) {
-  startMcp(process.argv.includes("--http") ? "http" : "stdio");
+
+const sendJson = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) =>
+  res.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(body));
+const rpcError = (res: ServerResponse, status: number, code: number, message: string, headers?: Record<string, string>) =>
+  sendJson(res, status, { jsonrpc: "2.0", error: { code, message }, id: null }, headers);
+
+/** The request body, or null once it exceeds the cap. */
+async function readBody(req: IncomingMessage): Promise<string | null> {
+  if (Number(req.headers["content-length"]) > MAX_BODY_BYTES) return null;
+  const chunks: Buffer[] = []; let size = 0;
+  // Leave the socket open on early exit, so the 413 can still be sent.
+  for await (const c of req.iterator({ destroyOnReturn: false })) {
+    if ((size += (c as Buffer).length) > MAX_BODY_BYTES) return null;
+    chunks.push(c as Buffer);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/** Stateless Streamable HTTP — what ChatGPT, Perplexity, and remote connectors speak. */
+function createHttpServer(options: ServerOptions, allowedHosts: string[] | null): Server {
+  const handle = async (req: IncomingMessage, res: ServerResponse) => {
+    const path = (req.url ?? "").split("?")[0];
+    if (path === "/health") return void sendJson(res, 200, { ok: true, name: "tabstop", version: VERSION });
+    if (path !== "/mcp") return void res.writeHead(404).end();
+    if (allowedHosts) {
+      const host = /^(\[[^\]]*\]|[^:]*)(:\d+)?$/.exec(req.headers.host ?? "")?.[1].toLowerCase();
+      if (!host || !allowedHosts.includes(host)) return void rpcError(res, 403, -32000, "Host not allowed. Set TABSTOP_ALLOWED_HOSTS to the names this server is reached by.");
+    }
+    // Stateless: there is no session to stream to (GET) or end (DELETE).
+    if (req.method !== "POST") return void rpcError(res, 405, -32000, "Method not allowed. Use POST.", { allow: "POST" });
+    const raw = await readBody(req);
+    if (raw === null) return void rpcError(res, 413, -32600, `Request body exceeds ${MAX_BODY_BYTES} bytes.`, { connection: "close" });
+    let body: unknown;
+    try { body = JSON.parse(raw); } catch { return void rpcError(res, 400, -32700, "Parse error: the request body is not valid JSON."); }
+    if (Array.isArray(body) && body.length > MAX_BATCH) return void rpcError(res, 400, -32600, `Batches are limited to ${MAX_BATCH} messages.`);
+
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    const server = buildServer(options);
+    // Closing the server closes its transport and aborts tool calls whose client has gone.
+    res.on("close", () => { server.close().catch(() => {}); });
+    await server.connect(transport);
+    await transport.handleRequest(req, res, body);
+  };
+  const http = createServer((req, res) => {
+    handle(req, res).catch(e => {
+      if (req.destroyed && !req.complete) return; // the client hung up mid-request
+      console.error(`tabstop: request failed: ${(e as Error)?.message}`);
+      if (res.headersSent) res.destroy(); else rpcError(res, 500, -32603, "Internal error");
+    });
+  });
+  http.requestTimeout = 30_000; // time allowed to send a request; does not limit the audit itself
+  return http;
+}
+
+export async function startMcp(mode: "stdio" | "http", port = envInt("PORT", 8080, 0, 65535)) {
+  if (mode === "stdio") { await buildServer().connect(new StdioServerTransport()); return; }
+
+  const allowPrivateNetwork = process.env.TABSTOP_ALLOW_PRIVATE_NETWORK === "1";
+  const run = isolatedRunner({
+    max: envInt("TABSTOP_MAX_CONCURRENT_AUDITS", 2, 1, 100),
+    timeoutMs: envInt("TABSTOP_AUDIT_TIMEOUT_MS", 130_000, 1000, 600_000),
+  });
+  const bind = process.env.TABSTOP_HOST?.trim() || undefined;
+  const names = (process.env.TABSTOP_ALLOWED_HOSTS ?? "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+  // Host checks stop DNS rebinding from web pages. A public server can sit behind any domain, so they are
+  // opt-in there; one bound to loopback defaults to loopback names, the same convention as the MCP SDK.
+  const boundToLoopback = bind !== undefined && ["localhost", "127.0.0.1", "::1"].includes(bind);
+  const allowedHosts = names.length || boundToLoopback ? [...names, ...LOOPBACK_NAMES] : null;
+
+  const http = createHttpServer({ allowPrivateNetwork, run }, allowedHosts);
+  await new Promise<void>((resolve, reject) => { http.once("error", reject); http.listen(port, bind, resolve); });
+  http.on("error", e => console.error(`tabstop: ${e.message}`));
+  console.error(`tabstop MCP (Streamable HTTP) listening on :${(http.address() as AddressInfo).port}/mcp`);
+  if (allowPrivateNetwork) console.error("tabstop: TABSTOP_ALLOW_PRIVATE_NETWORK=1 — callers can audit private addresses. Do not expose this server publicly.");
+
+  let stopping = false;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    http.close(() => process.exit(0)); // stops accepting, closes idle connections, waits for running requests
+    setTimeout(() => process.exit(0), SHUTDOWN_GRACE_MS).unref();
+  };
+  process.on("SIGTERM", stop);
+  process.on("SIGINT", stop);
+}
+
+/** True when this file is the script being run, however its path was written. */
+function isMain(): boolean {
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
+}
+if (isMain()) {
+  startMcp(process.argv.includes("--http") ? "http" : "stdio").catch(e => { console.error(`tabstop: ${e.message}`); process.exitCode = 2; });
 }
