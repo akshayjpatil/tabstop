@@ -150,7 +150,9 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
   }
   const clean = (s: string | null | undefined) => (s || "").replace(/\s+/g, " ").trim().slice(0, 60);
   /** Fallback name, used where Chromium's accessibility tree cannot be queried. Never reads field values. */
-  function simpleName(el: Element): string {
+  const simpleName = (el: Element) => labelText(el) || clean($(el).getAttribute("placeholder"));
+  /** The same without the placeholder, which is not a label. */
+  function labelText(el: Element): string {
     const root = $(el).getRootNode() as Document | ShadowRoot;
     const byRef = ($(el).getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean)
       .map(id => root.getElementById(id)?.textContent || "").join(" ");
@@ -159,7 +161,7 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
     const button = $(el).matches('input[type="submit"],input[type="button"],input[type="reset"]') ? $(el as HTMLInputElement).value : "";
     return clean(byRef) || clean($(el).getAttribute("aria-label")) || clean(labels) || clean(button) ||
       (isField ? "" : clean($(el as HTMLElement).innerText) || clean($(el).querySelector("img[alt]")?.getAttribute("alt"))) ||
-      clean($(el).getAttribute("alt")) || clean($(el).getAttribute("title")) || clean($(el).getAttribute("placeholder"));
+      clean($(el).getAttribute("alt")) || clean($(el).getAttribute("title"));
   }
   /** Removes field contents that a label computation may have embedded in a name. */
   function withoutFieldValues(el: Element, name: string): string {
@@ -538,7 +540,7 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
     const LANDMARKS = ["main", "navigation", "banner", "contentinfo", "complementary", "search"];
     const root = $(document).documentElement, body = $(document).body ?? root;
     const facts: PageFacts = { root: ref(root), body: ref(body), lang: ($(root).getAttribute("lang") || "").trim(), title: $(document).title.trim(),
-      hasMain: false, headings: [], landmarks: [], positiveTabindex: [], unconfirmedImages: [], vagueLinks: [] };
+      hasMain: false, headings: [], landmarks: [], positiveTabindex: [], unconfirmedImages: [], placeholderOnly: [], vagueLinks: [] };
     for (const el of renderedOrder(body)) {
       const own = role(el), tag = $(el).localName;
       if ((/^h[1-6]$/.test(tag) && !own) || own === "heading") {
@@ -552,6 +554,8 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
       }
       if ((tabindexOf(el) ?? 0) > 0 && isTabbable(el)) facts.positiveTabindex.push({ ...ref(el), tabindex: tabindexOf(el)! });
       if ($(el).matches("img[data-tabstop-todo]")) facts.unconfirmedImages.push(ref(el));
+      // axe accepts a placeholder as a name; tabstop does not, because it disappears on input.
+      if ($(el).matches("input[placeholder],textarea[placeholder]") && $(el).matches(TEXT_ENTRY) && !labelText(el) && isExposed(el)) facts.placeholderOnly.push(ref(el));
       if ($(el).matches("a[href]:not([aria-describedby])") && ["", "link"].includes(own)) {
         const name = simpleName(el);
         if (vagueLink.test(name) && isExposed(el) && !isExplained(el, $)) facts.vagueLinks.push({ ...ref(el), name });
@@ -1055,7 +1059,7 @@ async function auditContent(page: Page, cdp: CDPSession, frames: Frame[], url: s
   const checks = axeIssues ?? copy.issues.filter(i => i.source === "axe");
   if (!facts) return { issues: [...own, ...checks], structure: copy.structure };
   const elementChecks = own.filter(i => ["image-alt", "form-label", "accessible-name"].includes(i.rule) && !/data-tabstop-todo/.test(i.html ?? ""));
-  return { issues: [...pageFactIssues(facts, checks), ...elementChecks, ...checks], structure: facts };
+  return { issues: [...pageFactIssues({ ...facts, placeholderOnly: [] }, checks), ...elementChecks, ...checks], structure: facts };
 }
 
 /** Reports what a mouse can use and Tab cannot. Whatever keeps this from being complete is said in the notes, never passed over. */

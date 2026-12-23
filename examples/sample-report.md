@@ -1,10 +1,10 @@
 # tabstop report — test/fixtures/inaccessible.html
 
-**Score: 0/100** · 19 issue(s) (4 critical, 11 serious, 4 moderate, 0 minor) · mode: browser · 2026-12-23T14:11:36.897Z
+**Score: 0/100** · 19 issue(s) (4 critical, 11 serious, 3 moderate, 1 minor) · mode: browser · 2026-12-23T14:46:05.522Z
 
 ## [critical] form-label — WCAG 1.3.1 Info and Relationships / 4.1.2 Name Role Value
 
-Form control \<input type="text"\> has no associated label.
+Form control has only a placeholder, which disappears when the user types.
 
 - **Element:** `input:nth-of-type(1)`
 - **HTML:** `<input type="text" placeholder="Your name">`
@@ -39,7 +39,7 @@ Form elements must have labels. Fix any of the following: Element does not have 
 Positive tabindex="3" hijacks the natural tab order and almost always breaks keyboard navigation.
 
 - **Element:** `a:nth-of-type(1)`
-- **HTML:** `<a href="/a" tabindex="3">click here</a>`
+- **HTML:** `<a href="/a" tabindex="3">`
 - **Fix:** Remove the tabindex (use tabindex="0" only if the element is not natively focusable) and fix the DOM order instead.
 
 ## [serious] positive-tabindex — WCAG 2.4.3 Focus Order
@@ -47,7 +47,7 @@ Positive tabindex="3" hijacks the natural tab order and almost always breaks key
 Positive tabindex="1" hijacks the natural tab order and almost always breaks keyboard navigation.
 
 - **Element:** `a:nth-of-type(2)`
-- **HTML:** `<a href="/b" tabindex="1"></a>`
+- **HTML:** `<a href="/b" tabindex="1">`
 - **Fix:** Remove the tabindex (use tabindex="0" only if the element is not natively focusable) and fix the DOM order instead.
 
 ## [serious] positive-tabindex — WCAG 2.4.3 Focus Order
@@ -55,7 +55,7 @@ Positive tabindex="1" hijacks the natural tab order and almost always breaks key
 Positive tabindex="2" hijacks the natural tab order and almost always breaks keyboard navigation.
 
 - **Element:** `div:nth-of-type(2)`
-- **HTML:** `<div onclick="go()" tabindex="2">Fake button div</div>`
+- **HTML:** `<div onclick="go()" tabindex="2">`
 - **Fix:** Remove the tabindex (use tabindex="0" only if the element is not natively focusable) and fix the DOM order instead.
 
 ## [serious] color-contrast — WCAG 1.4.3
@@ -127,7 +127,7 @@ Tab stop 6 (button) looks the same with and without keyboard focus: no visible f
 No \<h1\> on the page.
 
 - **Element:** `body`
-- **HTML:** `<body> <div class="nav"><a href="/a" tabindex="3">click here</a> <a href="/b" tabindex="1"></a></div> <h2>Skipped h1, starts at h2</h2> <h4>Jumped to h4</h4> <p class="low">Low contrast text that is h`
+- **HTML:** `<body>`
 - **Fix:** Add one \<h1\> naming the page's main topic.
 
 ## [moderate] heading-order — WCAG 1.3.1 Info and Relationships
@@ -135,7 +135,7 @@ No \<h1\> on the page.
 Heading level skips from h2 to h4: "Jumped to h4".
 
 - **Element:** `h4`
-- **HTML:** `<h4>Jumped to h4</h4>`
+- **HTML:** `<h4>`
 - **Fix:** Use h3 here, or restructure so levels increase by one.
 
 ## [moderate] landmark-main — WCAG 1.3.1 Info and Relationships
@@ -143,15 +143,15 @@ Heading level skips from h2 to h4: "Jumped to h4".
 No \<main\> landmark; screen-reader users cannot jump to the primary content.
 
 - **Element:** `body`
-- **HTML:** `<body> <div class="nav"><a href="/a" tabindex="3">click here</a> <a href="/b" tabindex="1"></a></div> <h2>Skipped h1, starts at h2</h2> <h4>Jumped to h4</h4> <p class="low">Low contrast text that is h`
+- **HTML:** `<body>`
 - **Fix:** Wrap the primary content in \<main\>.
 
-## [moderate] link-purpose — WCAG 2.4.4 Link Purpose (In Context)
+## [minor] link-purpose — WCAG 2.4.4 Link Purpose (In Context)
 
-Link text "click here" does not describe its destination on its own.
+Link text "click here" does not describe its destination, and no nearby sentence or heading explains it.
 
 - **Element:** `a:nth-of-type(1)`
-- **HTML:** `<a href="/a" tabindex="3">click here</a>`
+- **HTML:** `<a href="/a" tabindex="3">`
 - **Fix:** Rewrite the link text to name the destination, e.g. "Read the pricing guide".
 
 ## Keyboard tab order

@@ -28,6 +28,7 @@ const PAGES = {
     <script>for (const id of ["h", "p", "i"]) document.getElementById(id).addEventListener("click", () => window.dataLayer?.push(id));</script>`),
   "leaky-modal": page('<main><h1>x</h1><button id="behind">Behind</button></main><div id="d" role="dialog" aria-modal="true" aria-label="X" style="position:fixed;top:90px;background:#fff"><button>OK</button></div>'),
   "closed-drawer": page('<main><h1>x</h1><button>Open</button></main><div role="dialog" aria-modal="true" aria-label="X" style="position:fixed;top:0;width:200px;height:200px;transform:translateX(-300px)"><p>Closed</p></div>'),
+  "placeholders": page('<main><h1>x</h1><input id="bad" placeholder="Name"><label>Mail <input placeholder="a@b.c"></label><input aria-label="City" placeholder="Pune"><input hidden placeholder="x"></main>'),
   "small-targets": page('<main><h1>x</h1><div style="font-size:0"><button class="t" aria-label="A"></button><button class="t" aria-label="B"></button></div></main>', "<style>.t{width:14px;height:14px;padding:0;border:0}</style>"),
 };
 let server, origin, unavailable = null, requests = 0;
@@ -264,6 +265,10 @@ browserTest("target-size has the same severity from axe and from the walk", asyn
   const small = (await audit("small-targets")).issues.filter(i => i.rule === "target-size");
   assert.deepEqual(small.map(i => i.severity), ["serious", "serious"]);
   assert.doesNotMatch(await readFile(new URL("../src/browser.ts", import.meta.url), "utf8"), /"target-size", "moderate"/);
+});
+
+browserTest("a placeholder alone is not a label", async () => {
+  assert.deepEqual(of(await audit("placeholders"), "form-label"), ["#bad"]);
 });
 
 browserTest("audits a local file", async () => {

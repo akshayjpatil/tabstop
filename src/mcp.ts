@@ -10,7 +10,7 @@ import { VERSION } from "./engine.js";
 import { runInProcess, isolatedRunner, type RunJob } from "./jobs.js";
 import { toMarkdown } from "./report.js";
 
-const KEYBOARD_RULES = new Set(["keyboard-trap", "keyboard-unreachable", "focus-obscured", "focus-visible", "positive-tabindex"]);
+const KEYBOARD_RULES = new Set(["keyboard-trap", "keyboard-unreachable", "focus-obscured", "modal-focus-escape", "focus-visible", "positive-tabindex"]);
 const httpUrl = z.url({ protocol: /^https?$/, error: "url must be an absolute http:// or https:// URL" });
 const format = z.enum(["markdown", "json"]).default("markdown");
 const mode = z.enum(["auto", "dom", "browser"]).default("auto")

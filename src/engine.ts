@@ -312,6 +312,7 @@ class PageReader {
       headings: this.headings().map(({ el, level, text }) => ({ ...ref(el), level, text })), landmarks, hasMain: landmarks.includes("main"),
       positiveTabindex: [...doc.querySelectorAll("[tabindex]")].filter(el => (tabindexOf(el) ?? 0) > 0 && this.isFocusable(el)).map(el => ({ ...ref(el), tabindex: tabindexOf(el)! })),
       unconfirmedImages: [...doc.querySelectorAll("img[data-tabstop-todo]")].map(ref),
+      placeholderOnly: [],
       vagueLinks: [...doc.querySelectorAll("a[href]")].filter(el => ["", "link"].includes(roleOf(el)) && !attr(el, "aria-describedby") && this.isExposed(el) &&
         VAGUE_LINK.test(this.label(el)) && !explainedByContext(el)).map(el => ({ ...ref(el), name: this.label(el) })),
     };
@@ -448,6 +449,8 @@ export interface PageFacts {
   positiveTabindex: (ElementRef & { tabindex: number })[];
   /** Images that `tabstop --fix` marked and nobody has confirmed since. */
   unconfirmedImages: ElementRef[];
+  /** Live page only: fields named by nothing but a placeholder. domChecks covers these in DOM mode. */
+  placeholderOnly: ElementRef[];
   /** Links with a vague name and nothing around them that explains it. */
   vagueLinks: (ElementRef & { name: string })[];
 }
@@ -476,6 +479,9 @@ function structureFindings(facts: PageFacts): Finding[] {
   for (const img of facts.unconfirmedImages)
     add("image-alt", "critical", "1.1.1 Non-text Content", "Image is still marked data-tabstop-todo: nobody has confirmed its alt text yet.", img,
       'Write alt text describing the image, or keep alt="" if it is purely decorative, then remove the data-tabstop-todo attribute.');
+  for (const field of facts.placeholderOnly)
+    add("form-label", "critical", "1.3.1 Info and Relationships / 4.1.2 Name Role Value", "Form control has only a placeholder, which disappears when the user types.", field,
+      "Add a <label for> pointing at this control's id (placeholder text is not a label).");
   for (const el of facts.positiveTabindex)
     add("positive-tabindex", "serious", "2.4.3 Focus Order", `Positive tabindex="${el.tabindex}" hijacks the natural tab order and almost always breaks keyboard navigation.`, el,
       'Remove the tabindex (use tabindex="0" only if the element is not natively focusable) and fix the DOM order instead.');

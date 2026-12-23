@@ -37,7 +37,7 @@ differentiators, in priority order:
   markdown reports (`src/report.ts`, shared shapes in `src/types.ts`).
 - `src/browser.ts` — optional Playwright adapter: runs axe in the real page,
   presses Tab, and adds `keyboard-trap` (2.1.2), `keyboard-unreachable` (2.1.1),
-  `focus-obscured` (2.4.11), measured focus-visible and target-size.
+  `focus-obscured` (2.4.11), `modal-focus-escape` (2.4.3), measured focus-visible and target-size.
   Playwright is an **optional dependency**; DOM mode (fetch + jsdom) is the
   always-working fallback. Never make Playwright required.
 - `src/fix.ts` — deterministic fix mode only: lang copied from what
