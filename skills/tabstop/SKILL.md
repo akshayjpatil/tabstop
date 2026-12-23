@@ -38,6 +38,12 @@ If the tabstop MCP server is connected, prefer its tools:
 - `suggest_fixes` — apply safe deterministic fixes to HTML. Returns fixed source
   plus what changed and what still needs a human. JSX is left untouched with a TODO.
 
+- `list_standards` — standards and mandates you can pass as `standard` to
+  `audit_url` / `audit_html` (CLI: `--standard`, `standards`). Ask where the
+  user's organization operates and what kind it is before picking one. The
+  report marks findings the standard references; it is not a compliance
+  verdict or legal advice, so never say a page passes a law.
+
 The HTTP server refuses private-network addresses unless
 `TABSTOP_ALLOW_PRIVATE_NETWORK=1`; stdio and the CLI allow them.
 

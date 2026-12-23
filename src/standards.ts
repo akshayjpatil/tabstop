@@ -6,7 +6,7 @@
  *
  *  Dates and versions change. Each entry carries its source and the day it was
  *  last checked; docs/standards.md records how strong each source is. */
-import type { Issue } from "./types.js";
+import type { AuditReport, Issue } from "./types.js";
 
 export type WcagVersion = "2.0" | "2.1" | "2.2";
 
@@ -197,4 +197,26 @@ export function viewByStandard(issues: Issue[], id: string, today = new Date()):
     note: `Findings mapped to criteria referenced by ${standard.name}. This is not a compliance determination or legal advice; ` +
       `automated checks cover only part of WCAG. Source checked ${standard.lastChecked}: ${standard.source}`,
   };
+}
+
+/** The mandate details attached to a report, plus how its findings divide. */
+export type StandardSummary = Omit<StandardView, "standard" | "relevant" | "beyond" | "milestones"> &
+  Omit<Standard, "milestones"> & { milestones: StandardView["milestones"]; relevantCount: number; beyondCount: number };
+
+/** A copy of the report annotated for one standard. Score and findings are unchanged. */
+export function withStandard(report: AuditReport, id: string, today = new Date()): AuditReport {
+  const { standard, relevant, beyond, milestones, note } = viewByStandard(report.issues, id, today);
+  const outside = new Set(beyond);
+  return {
+    ...report,
+    issues: report.issues.map(i => outside.has(i) ? { ...i, outsideStandard: true } : i),
+    standard: { ...standard, milestones, note, relevantCount: relevant.length, beyondCount: beyond.length },
+  };
+}
+
+export function standardsToMarkdown(): string {
+  return ["# Standards tabstop can map findings to", "",
+    ...STANDARDS.map(s => `- \`${s.id}\`: ${s.name} (${s.region}, WCAG ${s.wcag} AA, ${s.status}). ${s.appliesTo}` +
+      (s.milestones.length ? ` Dates: ${s.milestones.map(m => `${m.date} (${m.who})`).join("; ")}.` : "")),
+    "", "Not legal advice. tabstop maps findings to criteria; it does not determine compliance."].join("\n");
 }

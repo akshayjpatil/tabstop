@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert";
-import { STANDARDS, getStandard, criterionInScope, viewByStandard } from "../dist/standards.js";
+import { STANDARDS, getStandard, criterionInScope, viewByStandard, withStandard } from "../dist/standards.js";
+import { execFileSync, spawnSync } from "node:child_process";
+import { auditHtml } from "../dist/engine.js";
+import { toMarkdown } from "../dist/report.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { buildServer } from "../dist/mcp.js";
 
 const issue = wcag => ({ id: wcag, rule: "r", severity: "serious", wcag, message: "m", selector: "html", fix: "f", source: "tabstop" });
 
@@ -43,4 +49,34 @@ test("milestones are dated relative to today and no compliance verdict is given"
 
 test("unknown standard names the valid ids", () => {
   assert.throws(() => getStandard("nope"), /us-ada-title-ii/);
+});
+
+test("a report keeps every finding and its score when a standard is chosen", async () => {
+  const plain = await auditHtml("<html><body><img src=x.png><input></body></html>");
+  const r = withStandard(plain, "us-section-508");
+  assert.equal(r.score, plain.score);
+  assert.equal(r.issues.length, plain.issues.length);
+  assert.equal(r.standard.relevantCount + r.standard.beyondCount, r.issues.length);
+  assert.match(toMarkdown(r), /## Standard: Revised Section 508 Standards/);
+  assert.equal(plain.standard, undefined);
+});
+
+test("CLI lists standards and rejects an unknown one", () => {
+  const cwd = new URL("..", import.meta.url);
+  assert.match(execFileSync("node", ["dist/cli.js", "standards"], { cwd, encoding: "utf8" }), /us-ada-title-ii/);
+  const bad = spawnSync("node", ["dist/cli.js", "audit", "test/fixtures/accessible.html", "--standard", "nope"], { cwd, encoding: "utf8" });
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /Unknown standard/);
+});
+
+test("MCP server lists standards and maps an HTML audit to one", async () => {
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const server = buildServer(), client = new Client({ name: "test", version: "0" });
+  await Promise.all([server.connect(a), client.connect(b)]);
+  try {
+    const list = await client.callTool({ name: "list_standards", arguments: {} });
+    assert.match(list.content[0].text, /eu-en-301-549/);
+    const r = await client.callTool({ name: "audit_html", arguments: { html: "<html><body><img src=x.png></body></html>", standard: "uk-public-sector", format: "json" } });
+    assert.equal(JSON.parse(r.content[0].text).standard.id, "uk-public-sector");
+  } finally { await client.close(); }
 });
