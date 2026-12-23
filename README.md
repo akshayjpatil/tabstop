@@ -82,7 +82,8 @@ triage number, not a measure of conformance.
 - Fills a missing `lang` only from a language the page already declares, cleans up positive `tabindex`, hardens `target="_blank"` links.
 - Labels a form control only from its placeholder text, never from `name`.
 - Flags images that lack `alt` with a TODO; they stay reported until described.
-- Leaves JSX source untouched and returns a TODO.
+- Leaves JSX, and HTML with template code inside tags, untouched and returns a TODO.
+- Refuses files that are not UTF-8 rather than damaging them.
 
 ## Exit codes and environment
 

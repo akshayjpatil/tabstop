@@ -50,7 +50,8 @@ differentiators, in priority order:
   `suggest_fixes`.
 - `src/net.ts` — page fetching and the guard that keeps the hosted server off
   private networks (checked at connect time, on every redirect).
-- `src/jobs.ts` — runs HTTP-mode audits in time- and memory-limited workers.
+- `src/jobs.ts` — runs HTTP-mode audits in time- and memory-limited child
+  processes that are fully cleaned up.
 - `src/cli.ts` — `tabstop audit <url|file> [--mode auto|dom|browser] [--json]
   [--fix] [--min-score N]`, `tabstop mcp [--http]`. URLs default to `auto`, local
   files to `dom`. Exit 0 pass, 1 gate failed, 2 usage/error.
