@@ -3,7 +3,7 @@ import axe from "axe-core";
 import type { Browser, BrowserContext, CDPSession, Frame, LaunchOptions, Page } from "playwright-core";
 import { AXE_OPTIONS, auditHtml, axeToIssues, buildReport, explainedByContext, pageFactIssues, VAGUE_LINK, type PageFacts } from "./engine.js";
 import { startGuardProxy } from "./net.js";
-import type { AuditOptions, AuditReport, Issue, Severity, TabStop } from "./types.js";
+import type { AuditOptions, AuditReport, Issue, Severity, TabStop, WalkEnd } from "./types.js";
 
 const VIEWPORT = { width: 1280, height: 800 };
 const NAV_TIMEOUT = 30_000;
@@ -260,6 +260,7 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
     const r = $(el).getBoundingClientRect();
     return {
       tag: $(el).localName, role: $(el).getAttribute("role"), name: withoutFieldValues(el, simpleName(el)), tabindex: tabindexOf(el), html: startTag(el),
+      hint: ["href", "name"].filter(a => $(el).getAttribute(a)).map(a => `${a}=${$(el).getAttribute(a)!.slice(0, 200)}`)[0],
       measurable: !isSentinel(el) && !isClosedHost(el) && $(el).localName !== "iframe" &&
         // A focused region larger than the viewport may have its outline out of view on every side.
         !(r.left <= 0 && r.top <= 0 && r.right >= innerWidth && r.bottom >= innerHeight),
@@ -723,7 +724,6 @@ async function runAxe(page: Page, frames: Frame[]): Promise<Issue[]> {
 // Keyboard walk
 // ---------------------------------------------------------------------------
 
-type WalkEnd = "complete" | "modal" | "trap" | "capped" | "stopped";
 interface Stop extends TabStop { key: string }
 
 class KeyboardWalk {
@@ -735,6 +735,7 @@ class KeyboardWalk {
   private count = 0;
   private stopsByKey = new Map<string, FocusInfo>();
   private framePrefix = new Map<Frame, string>();
+  startsMidPage = false;
   private screenshotFailures = 0;
 
   constructor(private page: Page, private cdp: CDPSession, private deadline: number) {}
@@ -885,7 +886,7 @@ class KeyboardWalk {
     if (seen.small) this.addIssue("target-size", "serious", "2.5.8 Target Size (Minimum)",
       `Tab stop ${index} (${label}) is ${seen.small.width}×${seen.small.height}px and too close to another target; WCAG 2.2 asks for 24×24px or equivalent spacing.`, selector,
       "Increase the clickable area to at least 24×24px (44×44px recommended), or add spacing around it.", seen.html);
-    this.stops.push({ key: focus.key, index, selector, tag: seen.tag, role, name, tabindex: seen.tabindex, focusVisible });
+    this.stops.push({ key: focus.key, index, selector, tag: seen.tag, role, name, tabindex: seen.tabindex, focusVisible, ...(seen.hint ? { hint: seen.hint } : {}) });
   }
 
   // --- Traps ---
@@ -917,6 +918,7 @@ class KeyboardWalk {
       backwards ? `Tab cannot move past this point: focus keeps ${where}, and only Shift+Tab leaves. Escape did not release it.`
         : `Keyboard trap: focus keeps ${where}. Tab, Shift+Tab and Escape did not move it out.`, last.selector,
       "Let Tab and Shift+Tab move focus out: do not call preventDefault() or refocus on Tab/blur outside a modal dialog. If this is a modal, use <dialog>.showModal() or role=\"dialog\" with aria-modal=\"true\" and close it on Escape.");
+    this.issues[this.issues.length - 1].cycle = cycle.map(s => s.selector);
     this.notes.push(`The keyboard walk ended at a focus trap after ${this.stops.length} stops; controls beyond it were not walked.`);
     return { end: "trap" };
   }
@@ -931,7 +933,8 @@ class KeyboardWalk {
 
   async run(): Promise<WalkEnd> {
     const main = this.page.mainFrame();
-    if (await call(main, "startsMidPage")) this.notes.push("The page starts with focus (or a #fragment target) part-way through, so the tab order is listed from there and then wraps to the top.");
+    this.startsMidPage = await call(main, "startsMidPage");
+    if (this.startsMidPage) this.notes.push("The page starts with focus (or a #fragment target) part-way through, so the tab order is listed from there and then wraps to the top.");
     const repeats = new Map<string, number>();
     let wasOutside = false, checkedTrap = false;
     let focus = await this.press("Tab");
@@ -1092,7 +1095,7 @@ async function auditPage(context: BrowserContext, url: string, guarded: boolean)
   const modals = await call(main, "noteModals").catch(() => []);
 
   const walk = new KeyboardWalk(page, cdp, Date.now() + WALK_BUDGET);
-  let end: WalkEnd | "lost";
+  let end: WalkEnd;
   try { end = await walk.run(); }
   catch (e) {
     if (page.isClosed()) throw e;
@@ -1110,8 +1113,8 @@ async function auditPage(context: BrowserContext, url: string, guarded: boolean)
   if (foreign > 0) notes.push(`${foreign} cross-origin or script-disabled iframe(s) were tabbed through where possible, but not checked by axe-core or for mouse-only controls.`);
   if (walk.unmeasured) notes.push(`Focus visibility could not be determined at ${walk.unmeasured} tab stop(s).`);
 
-  return buildReport({ target: url, mode: "browser", issues: [...issues, ...limitPerRule(walk.issues, notes)],
-    tabOrder: walk.stops.map(({ key: _key, ...stop }) => stop), structure, notes: [...notes, ...walk.notes] });
+  return { ...buildReport({ target: url, mode: "browser", issues: [...issues, ...limitPerRule(walk.issues, notes)],
+    tabOrder: walk.stops.map(({ key: _key, ...stop }) => stop), structure, notes: [...notes, ...walk.notes] }), walkEnd: end, startsMidPage: walk.startsMidPage };
 }
 
 /** Real-browser audit: renders the page, runs axe-core in it, then physically tabs through it.

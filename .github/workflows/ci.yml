@@ -19,6 +19,24 @@ jobs:
         run: node dist/cli.js audit test/fixtures/accessible.html --min-score 90
       - name: Build the MCPB bundle and start the staged server
         run: npm run bundle:mcpb
+  keyboard-diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the action on the sample change that breaks a menu
+        id: sample
+        uses: ./
+        continue-on-error: true
+        with: { before: examples/menu/before.html, after: examples/menu/after.html }
+      - name: The broken menu must fail, for the right reasons
+        env:
+          OUTCOME: ${{ steps.sample.outcome }}
+          FAILED: ${{ steps.sample.outputs.failed }}
+        run: test "$OUTCOME" = failure && test "$FAILED" = "lost,unreachable"
+      - name: Compare a fixture with its version on the base branch
+        if: github.event_name == 'pull_request'
+        uses: ./
+        with: { pages: test/fixtures/accessible.html }
   browser:
     runs-on: ubuntu-latest
     steps:

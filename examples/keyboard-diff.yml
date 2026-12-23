@@ -1,0 +1,20 @@
+# Reusable example: fail a PR that breaks keyboard access to a page.
+# Copy into .github/workflows/ in your own repo and list your pages.
+name: Keyboard diff (tabstop)
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  keyboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: akshayjpatil/tabstop@main
+        with:
+          # Each page is compared with the same file in the base commit.
+          pages: |
+            public/index.html
+          root: public
+          # For built sites, build both versions yourself (or use preview URLs) and pass:
+          # before: https://example.com/
+          # after: https://preview.example.com/
