@@ -1,0 +1,11 @@
+{
+  "name": "tabstop",
+  "version": "0.1.0",
+  "description": "The accessibility agent that tabs through your page. Audit any URL or HTML for WCAG 2.2 AA issues, walk the keyboard tab order, and apply safe fixes.",
+  "author": { "name": "Akshay Patil", "url": "https://github.com/akshayjpatil" },
+  "homepage": "https://github.com/akshayjpatil/tabstop",
+  "license": "MIT",
+  "keywords": ["accessibility", "a11y", "wcag", "mcp", "keyboard"],
+  "skills": "./skills/",
+  "mcpServers": "./mcp.json"
+}
