@@ -17,9 +17,10 @@ Legend: 🟢 done in repo · 👤 needs Akshay's account/identity · 🌐 needs 
 3. **Official MCP Registry** 🟢👤 — `server.json` ready
    (`io.github.akshayjpatil/tabstop`). Install `mcp-publisher`, run
    `mcp-publisher login github`, then `mcp-publisher publish`. Publish here
-   FIRST — downstream directories sync from it. Before publishing, replace
-   the placeholder remote URL in server.json with the real hosted URL, or
-   drop the `remotes` entry until hosting exists.
+   FIRST — downstream directories sync from it. Publish to npm before this:
+   the registry validates ownership by reading `mcpName` from the published
+   package. server.json has no `remotes` entry; add one only once a real host
+   exists.
 4. **Glama** 👤 — claim/submit at glama.ai/mcp/servers (syncs from registry;
    claim to control the listing + get the score badge).
 5. **cursor.directory** 👤 — submit repo URL for the Cursor listing.
@@ -70,10 +71,16 @@ docker build -t tabstop . && docker run -p 8080:8080 -e PORT=8080 tabstop
 ```
 
 Any HTTPS host works (Fly.io, Render, Cloud Run, a VPS behind Caddy).
+The image runs as a non-root user and includes Debian's Chromium. Playwright
+launches it without Chromium's own sandbox by default, so the container is the
+isolation boundary for untrusted pages: drop capabilities, limit memory and
+processes, mount no secrets.
+
 v0.1 remote is unauthenticated and stateless — fine for a public read-only
 auditor; add OAuth (dynamic client registration) in v0.2 before any
-write-capable tool ships. SSRF note: audit_url fetches arbitrary URLs —
-keep it off private networks / behind egress rules when hosting.
+write-capable tool ships. SSRF note: audit_url fetches arbitrary URLs.
+The HTTP server refuses private-network addresses unless
+`TABSTOP_ALLOW_PRIVATE_NETWORK=1`; still keep it behind egress rules.
 
 ## Checklist split
 

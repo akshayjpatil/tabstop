@@ -9,32 +9,53 @@ metadata:
 
 # tabstop — the accessibility agent that tabs through your page
 
-Scanners check your DOM. tabstop checks your tab order: the exact sequence a
-keyboard user experiences, plus axe-core WCAG 2.2 AA violations, heading and
-landmark structure, form labels, image alt text, and focus visibility. Every
-issue comes with severity, WCAG criterion, element selector, and a concrete fix.
+Scanners check your DOM. tabstop checks your tab order. In browser mode it
+presses Tab in a real Chromium and reports the sequence a keyboard user meets,
+traps, unreachable controls and focus you cannot see, alongside axe-core
+WCAG 2.2 AA rules, structure, form labels and image alt text. Every issue comes
+with severity, WCAG criterion, element selector, and a suggested fix.
+
+## Modes
+
+- **browser** — measured: real Tab sequence, `keyboard-trap` (2.1.2),
+  `keyboard-unreachable` (2.1.1), `focus-obscured` (2.4.11), focus visibility,
+  target size, and contrast. Needs Chromium (`TABSTOP_CHROMIUM_PATH`).
+- **dom** — no browser: tab order is predicted from markup, and contrast and
+  the measured keyboard checks are absent.
+- **auto** — the default for URLs. Local files default to `dom`.
+
+Read the report's mode and Notes section, and tell the user what was not
+measured. Never present an unmeasured check as passed. Use `browser` mode for
+keyboard questions.
 
 ## Tools (MCP)
 
 If the tabstop MCP server is connected, prefer its tools:
 
-- `audit_url` — audit a live page. Args: `url`, optional `format` (`markdown` | `json`).
+- `audit_url` — audit a live page. Args: `url`, optional `format` (`markdown` | `json`), `mode` (`auto` | `dom` | `browser`).
 - `audit_html` — audit raw HTML (rendered component output, a file's contents).
-- `keyboard_walkthrough` — the tab sequence only; flags positive `tabindex`,
-  unnamed stops, and stops with no visible focus indicator.
-- `suggest_fixes` — apply safe deterministic fixes to HTML/JSX source. Returns
-  fixed source plus what changed and what still needs a human.
+- `keyboard_walkthrough` — the tab sequence only, for a `url` or `html`; optional `mode`.
+- `suggest_fixes` — apply safe deterministic fixes to HTML. Returns fixed source
+  plus what changed and what still needs a human. JSX is left untouched with a TODO.
+
+The HTTP server refuses private-network addresses unless
+`TABSTOP_ALLOW_PRIVATE_NETWORK=1`; stdio and the CLI allow them.
 
 ## CLI fallback
 
-If MCP is unavailable but a shell is:
+If MCP is unavailable but a shell is. The npm package is not published yet, so
+run from a clone (`npm ci && npm run build`); once published, `npx -y tabstop`
+replaces `node dist/cli.js`.
 
 ```bash
-npx -y tabstop audit https://example.com          # markdown report
-npx -y tabstop audit page.html --json             # structured JSON
-npx -y tabstop audit page.html --fix              # safe fixes in place
-npx -y tabstop audit https://example.com --min-score 90   # CI gate
+node dist/cli.js audit https://example.com          # markdown report
+node dist/cli.js audit page.html --mode browser      # measure a local file
+node dist/cli.js audit page.html --json             # structured JSON
+node dist/cli.js audit page.html --fix              # safe fixes in place
+node dist/cli.js audit https://example.com --min-score 90   # CI gate
 ```
+
+Exit codes: 0 passed, 1 gate failed, 2 usage or runtime error.
 
 ## Workflow
 
@@ -43,13 +64,13 @@ npx -y tabstop audit https://example.com --min-score 90   # CI gate
 2. **Walk the tab order** with `keyboard_walkthrough` when the complaint is
    keyboard navigation, focus, or "can I use this without a mouse".
 3. **Fix in severity order.** Use `suggest_fixes` for the deterministic set
-   (lang, alt placeholders, label association, positive-tabindex cleanup),
-   then hand-fix the rest using each issue's `fix` guidance.
+   (lang, image TODO flags, labels taken from placeholder text only,
+   positive-tabindex cleanup). Images stay reported until described. Then hand-fix the rest using each issue's `fix` guidance.
 4. **Never invent content.** Alt text, labels, and link text need human
    meaning. tabstop flags them as TODO — ask the user or write descriptive
    text from visible context; never ship `alt="image"` or `aria-label="button"`.
 5. **Re-audit** after fixes and report the before/after score. Note honestly
-   that automated checks catch roughly a third of WCAG issues — recommend a
+   that automated checks cover only part of WCAG — recommend a
    manual keyboard + screen-reader pass for anything user-facing.
 
 ## Rules
