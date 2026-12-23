@@ -40,13 +40,17 @@ differentiators, in priority order:
   `focus-obscured` (2.4.11), measured focus-visible and target-size.
   Playwright is an **optional dependency**; DOM mode (fetch + jsdom) is the
   always-working fallback. Never make Playwright required.
-- `src/fix.ts` — deterministic fix mode only: lang attr, image TODO flags (still
+- `src/fix.ts` — deterministic fix mode only: lang copied from what
+  the page already declares (never a default), image TODO flags (still
   reported until described), labels from placeholder text only (never `name`),
   positive-tabindex cleanup, `rel=noopener`. JSX source is left untouched with a
   TODO. **Never invent alt text or content.** No LLM key required in the core.
 - `src/mcp.ts` — MCP server, stdio + stateless Streamable HTTP (`$PORT/mcp`,
   `/health`). Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`,
   `suggest_fixes`.
+- `src/net.ts` — page fetching and the guard that keeps the hosted server off
+  private networks (checked at connect time, on every redirect).
+- `src/jobs.ts` — runs HTTP-mode audits in time- and memory-limited workers.
 - `src/cli.ts` — `tabstop audit <url|file> [--mode auto|dom|browser] [--json]
   [--fix] [--min-score N]`, `tabstop mcp [--http]`. URLs default to `auto`, local
   files to `dom`. Exit 0 pass, 1 gate failed, 2 usage/error.

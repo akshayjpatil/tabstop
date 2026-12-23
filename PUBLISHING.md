@@ -80,7 +80,8 @@ v0.1 remote is unauthenticated and stateless — fine for a public read-only
 auditor; add OAuth (dynamic client registration) in v0.2 before any
 write-capable tool ships. SSRF note: audit_url fetches arbitrary URLs.
 The HTTP server refuses private-network addresses unless
-`TABSTOP_ALLOW_PRIVATE_NETWORK=1`; still keep it behind egress rules.
+`TABSTOP_ALLOW_PRIVATE_NETWORK=1`; still keep it behind egress rules
+and put a per-client rate limit in front, because the server has none.
 
 ## Checklist split
 

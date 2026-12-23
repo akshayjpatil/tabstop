@@ -65,7 +65,7 @@ test("--fix writes the file and keeps --json stdout pure", async () => {
     await copyFile(join(cwd, bad), file);
     const r = await cli("audit", file, "--fix", "--json", "--min-score", "0");
     assert.equal(r.code, 0); assert.equal(JSON.parse(r.out).tool, "tabstop"); assert.match(r.err, /✓/);
-    assert.match(await readFile(file, "utf8"), /lang="en"/);
+    assert.match(await readFile(file, "utf8"), /data-tabstop-todo/);
   } finally { await rm(dir, { recursive: true }); }
 });
 

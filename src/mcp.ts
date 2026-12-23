@@ -81,7 +81,7 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess }: 
 
   server.registerTool("suggest_fixes", {
     title: "Apply safe deterministic accessibility fixes",
-    description: "Given HTML/JSX source, apply safe deterministic fixes (lang attribute, alt placeholders flagged TODO, label association from placeholder/name, positive-tabindex cleanup) and return the fixed source plus what changed and what still needs a human. Returns text only; no file is written. Never invents alt text or labels.",
+    description: "Given HTML source, apply safe deterministic fixes (lang if the page already declares its language, alt placeholders flagged TODO, labels from placeholder text, positive-tabindex cleanup) and return the fixed source plus what changed and what still needs a human. Returns text only; no file is written. JSX is returned unchanged. Never invents alt text or labels.",
     inputSchema: { html: z.string() },
     annotations: annotations(false),
   }, ({ html }, { signal }) => attempt("Fixing", async () => {
