@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>T</title></head>
+<body><main><h1>Rerender</h1><div id="r"></div></main>
+<script>const r = document.getElementById("r"); let busy = false;
+const draw = i => { r.innerHTML = "<button>A</button><button>B</button><button>C</button>"; if (i >= 0) r.children[i].focus(); };
+draw(-1);
+r.addEventListener("focusin", e => { if (busy) return; busy = true; draw([...r.children].indexOf(e.target)); setTimeout(() => { busy = false; }, 5); });</script></body></html>

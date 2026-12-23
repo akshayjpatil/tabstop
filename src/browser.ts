@@ -449,7 +449,9 @@ function installPageHelpers() {
   const sameOriginAsTop = () => { try { return !!window.top!.document; } catch { return false; } };
   const hasOpenModal = () => [...deepElements(document)].some(isModal);
 
-  const helpers = { activeElement, activeAcrossFrames, focusInfo, settle, visit, mutedBlur, mutedFocus, naturalBlur, naturalFocus,
+  const isConnected = (id: number) => !!byId.get(id)?.isConnected;
+
+  const helpers = { isConnected, activeElement, activeAcrossFrames, focusInfo, settle, visit, mutedBlur, mutedFocus, naturalBlur, naturalFocus,
     noteListener, collectCandidates, unreachable, unvisitedCount, setAxeTargets, startsMidPage, describeFrame, sameOriginAsTop,
     hasOpenModal, withoutFieldValues };
   if (!(window as any).__tabstop) Object.defineProperty(window, "__tabstop", { value: helpers, enumerable: false });
@@ -502,18 +504,22 @@ function decodePng(png: Buffer): { width: number; height: number; channels: numb
   return { width, height, channels, data };
 }
 
-/** True when enough pixels differ by an amount a person could see. */
-function looksDifferent(a: Buffer, b: Buffer): boolean {
-  if (a.equals(b)) return false;
-  const p = decodePng(a), q = decodePng(b);
-  if (p.width !== q.width || p.height !== q.height) return true;
-  let changed = 0;
-  for (let i = 0; i < p.width * p.height; i++) {
-    let delta = 0;
-    for (let c = 0; c < 3; c++) delta = Math.max(delta, Math.abs(p.data[i * p.channels + c] - q.data[i * q.channels + c]));
-    if (delta >= 6 && ++changed >= 4) return true;
+/** Counts pixels that differ by an amount a person could see between the focused and unfocused shots.
+ *  Pixels that also differ between the two unfocused shots are moving on their own (video, canvas) and count as noise. */
+function compareShots(focused: Buffer, unfocused: Buffer, unfocusedAgain: Buffer): { changed: boolean; noisy: boolean } {
+  if (focused.equals(unfocused)) return { changed: false, noisy: !unfocused.equals(unfocusedAgain) };
+  const [a, b, c] = [focused, unfocused, unfocusedAgain].map(decodePng);
+  if (a.width !== b.width || a.height !== b.height || c.width !== b.width || c.height !== b.height) return { changed: false, noisy: true };
+  const differs = (p: typeof a, q: typeof a, i: number) => {
+    for (let ch = 0; ch < 3; ch++) if (Math.abs(p.data[i * p.channels + ch] - q.data[i * q.channels + ch]) >= 6) return true;
+    return false;
+  };
+  let changed = 0, noise = 0;
+  for (let i = 0; i < a.width * a.height; i++) {
+    if (differs(b, c, i)) noise++;
+    else if (differs(a, b, i)) changed++;
   }
-  return false;
+  return { changed: changed >= 4, noisy: noise >= 4 };
 }
 
 // ---------------------------------------------------------------------------
@@ -540,11 +546,10 @@ const GUARD_ARGS = ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
  *  which can also happen after load, when a script or meta refresh sends the page to a private address. */
 async function openPage(context: BrowserContext, url: string, guarded: boolean): Promise<{ page: Page; assertAllowed(): void }> {
   await context.addInitScript(installPageHelpers);
-  if (guarded) await context.route("**/*", route => {
-    const request = route.request();
-    const allowed = request.isNavigationRequest() && !request.frame().parentFrame() ? /^https?:/i : /^(https?|data|blob|about):/i;
-    return allowed.test(request.url()) ? route.continue() : route.abort("blockedbyclient");
-  });
+  // The proxy enforces the address policy; this only stops schemes that would not go through it, such as file:.
+  // Handlers must not throw or reject: outside a request's own promise that would take down a hosting server.
+  if (guarded) await context.route("**/*", route =>
+    (/^(https?|data|blob|about):/i.test(route.request().url()) ? route.continue() : route.abort("blockedbyclient")).catch(() => {}));
   const page = await context.newPage();
   page.on("dialog", d => { d.dismiss().catch(() => {}); });
   context.on("page", popup => { if (popup !== page) popup.close().catch(() => {}); });
@@ -559,7 +564,8 @@ async function openPage(context: BrowserContext, url: string, guarded: boolean):
   const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT }).catch(e => {
     if (guarded && /ERR_TUNNEL_CONNECTION_FAILED/.test(String(e)))
       throw new Error(`Could not connect to ${new URL(url).host}, or to a page it redirects to. It is either unreachable or blocked because it is not a public address.`);
-    throw e;
+    // Keep Playwright's reason, without its call log and terminal colours.
+    throw new Error(`Could not load ${url}: ${String(e?.message ?? e).split("\n")[0].replace(/^page\.goto: /, "")}`);
   });
   assertAllowed();
   // A file: page has no HTTP status, which Playwright reports as null or 0.
@@ -702,30 +708,28 @@ class KeyboardWalk {
   private async focusIsVisible(focus: FocusInfo, clip: Rect | null): Promise<boolean | null> {
     if (this.screenshotFailures >= 2) return null;
     const { frame, id } = focus;
+    let noisy = false;
     try {
       if (clip) {
         const focused = await this.shoot(clip);
         const blurred = await call(frame, "mutedBlur", id);
-        const without = blurred ? await this.shoot(clip) : focused;
+        const near = blurred ? compareShots(focused, await this.shoot(clip), await this.shoot(clip)) : null;
         const restored = await call(frame, "mutedFocus", id);
-        if (blurred && looksDifferent(focused, without)) return true;
+        if (near?.changed) return true;
         if (!restored) return null;
+        noisy = !!near?.noisy;
       }
       // Nothing changed next to the element. Before reporting that, let the page's own scripts react
       // to the blur and look at the whole viewport, which catches indicators drawn by script or elsewhere.
       const all = { x: 0, y: 0, ...VIEWPORT };
       const focused = await this.shoot(all);
-      const left = await call(frame, "naturalBlur", id);
-      const without = left ? await this.shoot(all) : null;
-      const again = without ? await this.shoot(all) : null;
-      if (left) {
-        await call(frame, "naturalFocus", id);
-        await call(frame, "settle");
-        if ((await this.readFocus())?.key !== focus.key) await call(frame, "mutedFocus", id);
-      }
-      if (!without || !again) return null;
-      if (!looksDifferent(focused, without)) return false;
-      return looksDifferent(without, again) ? null : true; // still changing on its own: no conclusion
+      if (!await call(frame, "naturalBlur", id)) return null;
+      const anywhere = compareShots(focused, await this.shoot(all), await this.shoot(all));
+      await call(frame, "naturalFocus", id);
+      await call(frame, "settle");
+      if ((await this.readFocus())?.key !== focus.key) await call(frame, "mutedFocus", id);
+      if (anywhere.changed) return true;
+      return noisy ? null : false; // movement next to the element could hide an indicator
     } catch {
       this.screenshotFailures++;
       await call(frame, "mutedFocus", id).catch(() => {});
@@ -799,6 +803,12 @@ class KeyboardWalk {
 
   // --- The walk ---
 
+  /** Pages that rebuild their DOM on focus never show the same element twice, so recognise the wrap-around by position. */
+  private async isRerenderOfEarlierStop(focus: FocusInfo): Promise<boolean> {
+    const twin = [...this.stopsByKey.values()].find(s => s.frame === focus.frame && s.selector === focus.selector);
+    return !!twin && !await call(twin.frame, "isConnected", twin.id);
+  }
+
   async run(): Promise<WalkEnd> {
     const main = this.page.mainFrame();
     if (await call(main, "startsMidPage")) this.notes.push("The page starts with focus (or a #fragment target) part-way through, so the tab order is listed from there and then wraps to the top.");
@@ -815,6 +825,7 @@ class KeyboardWalk {
           this.notes.push(`The keyboard walk was capped after ${this.stops.length} tab stops; later controls were not walked.`);
           return "capped";
         }
+        if (wasOutside && await this.isRerenderOfEarlierStop(focus)) return "complete";
         await this.record(focus);
         wasOutside = false;
       } else if (wasOutside) {

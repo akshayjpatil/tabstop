@@ -63,6 +63,17 @@ browserTest("reports stops whose rendering does not change on focus", async () =
   assert.equal(r.tabOrder.find(s => s.selector === "#ok").focusVisible, true);
 });
 
+browserTest("draws no conclusion when something next to the control keeps moving", async () => {
+  const r = await audit("noise.html");
+  assert.deepEqual(r.tabOrder.map(s => s.focusVisible), [null, false]);
+  assert.deepEqual(of(r, "focus-visible"), ["#still"]);
+  assert.match(r.notes.join(" "), /could not be determined at 1 /);
+});
+
+browserTest("recognises the wrap-around on a page that rebuilds its DOM on focus", async () => {
+  assert.deepEqual((await audit("rerender.html")).tabOrder.map(s => s.name), ["A", "B", "C"]);
+});
+
 browserTest("measurement replaces the static outline:none heuristic", async () => {
   assert.deepEqual(of(await audit("heuristic-good.html"), "focus-visible"), []);
 });
@@ -178,6 +189,27 @@ browserTest("guarded mode never reaches a loopback server and says why", async (
   for (const url of [`${origin}/csp.html`, `http://localhost:${port}/csp.html`, `http://[::1]:${port}/csp.html`, `https://127.0.0.1:${port}/`])
     await assert.rejects(auditUrlBrowser(url, guarded), e => /not a public address/.test(e.message) && e.code !== "BROWSER_UNAVAILABLE", url);
   assert.equal(requests, seen);
+});
+
+test("no playwright-core, or no browser that starts, is reported as BROWSER_UNAVAILABLE", async () => {
+  globalThis.__launches = [];
+  const broken = "data:text/javascript,export const chromium = { launch(o) { globalThis.__launches.push(o.executablePath || o.channel || 'default'); throw new Error('no'); } }";
+  const hooks = registerHooks({ resolve: (specifier, context, next) => {
+    if (specifier !== "playwright-core") return next(specifier, context);
+    if (context.parentURL.endsWith("?no-playwright")) throw new Error("not installed");
+    return { url: broken, shortCircuit: true };
+  } });
+  const before = process.env.TABSTOP_CHROMIUM_PATH;
+  process.env.TABSTOP_CHROMIUM_PATH = "/custom/chromium";
+  try {
+    const missing = await import("../dist/browser.js?no-playwright"), unlaunchable = await import("../dist/browser.js?no-browser");
+    await assert.rejects(missing.auditUrlBrowser("http://example.com/"), { code: "BROWSER_UNAVAILABLE", message: /npm install playwright-core/ });
+    await assert.rejects(unlaunchable.auditUrlBrowser("http://example.com/"), { code: "BROWSER_UNAVAILABLE", message: /TABSTOP_CHROMIUM_PATH/ });
+    assert.deepEqual(globalThis.__launches, ["/custom/chromium", "default", "chrome", "msedge"]);
+  } finally {
+    hooks.deregister(); delete globalThis.__launches;
+    if (before === undefined) delete process.env.TABSTOP_CHROMIUM_PATH; else process.env.TABSTOP_CHROMIUM_PATH = before;
+  }
 });
 
 test("guarded mode refuses other schemes", async () => {
