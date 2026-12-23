@@ -160,7 +160,9 @@ This repo runs its tests and audits its own fixture in
 
 ## Roadmap
 
-- v0.2: hosted remote MCP with OAuth (DCR) for one-click ChatGPT/Perplexity;
+- v0.2: before-and-after keyboard check on pull requests, built on tabstop's
+  own keyboard walk. Keylens is used only to compare results, not as a dependency.
+- Later: hosted remote MCP with OAuth (DCR) for one-click ChatGPT/Perplexity;
   screen-reader announcement simulation; JSX/TSX source fixes with AST.
 - v0.3: PR review comments (GitHub App), component-level Storybook audits,
   regression diffing of tab order between deploys.
