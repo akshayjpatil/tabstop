@@ -1,0 +1,16 @@
+# Reusable example: fail a PR when a page's accessibility score drops.
+# Copy into .github/workflows/ in your own repo.
+name: Accessibility (tabstop)
+on: [pull_request]
+jobs:
+  a11y:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Audit built pages
+        run: |
+          npx -y tabstop audit ./dist/index.html --min-score 90
+          # or against a preview deployment:
+          # npx -y tabstop audit "$PREVIEW_URL" --min-score 90
