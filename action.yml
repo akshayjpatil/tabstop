@@ -1,0 +1,43 @@
+name: tabstop keyboard diff
+description: Compare the keyboard walk of a page before and after a change, and fail on tab stops lost, reordered, trapped, mouse only or without visible focus.
+branding: { icon: check-circle, color: blue }
+inputs:
+  pages:
+    description: HTML files in this repository, one per line. Each is compared with its version in the base commit.
+  root:
+    description: Directory the site is served from, for root-relative stylesheets and scripts. Default is the repository root.
+  before:
+    description: Instead of pages, the old version as a file or http(s) URL.
+  after:
+    description: Instead of pages, the new version as a file or http(s) URL.
+  base:
+    description: Commit to compare pages with. Default is the pull request's base.
+  fail-on:
+    description: "Comma-separated: lost, trapped, focus, unreachable, reordered, incomplete, added, or none. Default is all but added."
+outputs:
+  failed:
+    description: Comma-separated kinds that failed the check. Empty when it passed.
+    value: ${{ steps.diff.outputs.failed }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with: { node-version: 24 }
+    - name: Build tabstop
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm ci --no-audit --no-fund && npm run build
+    - name: Compare keyboard walks
+      id: diff
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_PAGES: ${{ inputs.pages }}
+        INPUT_ROOT: ${{ inputs.root }}
+        INPUT_BEFORE: ${{ inputs.before }}
+        INPUT_AFTER: ${{ inputs.after }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        export TABSTOP_CHROMIUM_PATH="${TABSTOP_CHROMIUM_PATH:-$(command -v google-chrome || true)}"
+        node "$ACTION_PATH/scripts/action.mjs"

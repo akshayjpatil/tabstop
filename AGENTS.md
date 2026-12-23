@@ -23,8 +23,9 @@ a real browser, so a keyboard walk alone is not unique to tabstop. tabstop's
 differentiators, in priority order:
 
 1. **Keyboard-walkthrough evidence** — real Tab sequence, visible focus
-   detection, focus traps/skips, positive-tabindex order. Next (v0.2): a
-   before-and-after check of this walk on pull requests.
+   detection, focus traps/skips, positive-tabindex order. v0.2 adds a
+   before-and-after check of this walk on pull requests (`tabstop diff` and
+   the GitHub Action).
 2. **Deterministic applied fixes in the free core** — Deque paywalls remediation.
 3. **Packaged for every AI platform** — one MCP server + one Agent Skill +
    thin manifests, not just registry-listed.
@@ -47,15 +48,20 @@ differentiators, in priority order:
   reported until described), labels from placeholder text only (never `name`),
   positive-tabindex cleanup, `rel=noopener`. JSX source is left untouched with a
   TODO. **Never invent alt text or content.** No LLM key required in the core.
+- `src/diff.ts`, `src/compare.ts` — before-and-after comparison of two browser
+  keyboard walks. `action.yml` + `scripts/action.mjs` run it on pull requests.
 - `src/mcp.ts` — MCP server, stdio + stateless Streamable HTTP (`$PORT/mcp`,
   `/health`). Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`,
-  `suggest_fixes`.
+  `suggest_fixes`, `list_standards`.
+- `src/standards.ts` — standards and mandates, and which criteria each
+  references. Update `lastChecked` and `docs/standards.md` with any change.
+  Never turn the mapping into a pass/fail verdict.
 - `src/net.ts` — page fetching and the guard that keeps the hosted server off
   private networks (checked at connect time, on every redirect).
 - `src/jobs.ts` — runs HTTP-mode audits in time- and memory-limited child
   processes that are fully cleaned up.
 - `src/cli.ts` — `tabstop audit <url|file> [--mode auto|dom|browser] [--json]
-  [--fix] [--min-score N]`, `tabstop mcp [--http]`. URLs default to `auto`, local
+  [--fix] [--min-score N]`, `tabstop diff <before> <after>`, `tabstop mcp [--http]`. URLs default to `auto`, local
   files to `dom`. Exit 0 pass, 1 gate failed, 2 usage/error.
 - `src/net.ts` — network guard: the HTTP server refuses private-network
   addresses unless `TABSTOP_ALLOW_PRIVATE_NETWORK=1`; stdio and CLI allow them.
@@ -128,9 +134,9 @@ node dist/cli.js audit https://example.com --json
 ## Roadmap (in order)
 
 1. Publish v0.1: npm, MCP Registry, Gemini topic, Glama, cursor.directory.
-2. v0.2: before-and-after keyboard check on pull requests, built on tabstop's
-   own keyboard walk. Keylens is used only to compare results, not as a
-   dependency.
+2. v0.2 (shipped): before-and-after keyboard check on pull requests
+   (`tabstop diff` and the GitHub Action). Keylens is only used to compare
+   results, not as a dependency.
 3. Reviewed listings: OpenAI plugin directory, Claude directory, Cursor
    Marketplace, GitHub MCP Registry, Docker MCP Catalog, Cline.
 4. Public HTTPS remote MCP host (Dockerfile ready) — unlocks ChatGPT,

@@ -1,0 +1,204 @@
+/** Compares the keyboard walk of two versions of a page: what a keyboard user lost, gained or
+ *  can no longer see. Everything here is derived from two browser-mode audit reports. */
+import { VERSION } from "./engine.js";
+import { code, inline, tableCode } from "./report.js";
+import type { AuditReport, Issue, TabStop, WalkEnd } from "./types.js";
+
+export const FAIL_KINDS = ["lost", "trapped", "focus", "unreachable", "reordered", "incomplete", "added"] as const;
+export type FailKind = (typeof FAIL_KINDS)[number];
+/** A new tab stop is normal in a change, so "added" is reported without failing unless asked for. */
+export const DEFAULT_FAIL_ON: FailKind[] = ["lost", "trapped", "focus", "unreachable", "reordered", "incomplete"];
+
+interface Side { target: string; stops: number; walkEnd: WalkEnd }
+export interface KeyboardDiff {
+  tool: "tabstop"; version: string; before: Side; after: Side;
+  /** False when part of the page was not compared: a walk gave up, or the new version's walk was held by a trap or dialog. */
+  complete: boolean;
+  lost: TabStop[];
+  added: TabStop[];
+  moved: { name: string; selector: string; from: number; to: number }[];
+  renamed: { selector: string; from: string; to: string }[];
+  focusLost: TabStop[];
+  trapped: Issue[];
+  unreachable: Issue[];
+  /** Stops of the old version that the unfinished new walk never got far enough to check. */
+  notChecked: TabStop[];
+  notes: string[];
+}
+
+type Pair = [TabStop, TabStop];
+const GAVE_UP: WalkEnd[] = ["capped", "stopped", "lost"];
+
+const textKey = (s: TabStop) => JSON.stringify([s.tag, s.role, s.name, s.name ? "" : s.selector]);
+
+/** Lines up the controls that keep their order (a longest common subsequence), preferring those that also
+ *  keep their place. Without this, a new "Read more" link would be paired with an old one further down. */
+function aligned(before: TabStop[], after: TabStop[]): Pair[] {
+  const weight = (a: TabStop, b: TabStop) => (textKey(a) !== textKey(b) ? 0 : a.selector === b.selector ? 1.001 : 1);
+  const best = Array.from({ length: before.length + 1 }, () => new Array<number>(after.length + 1).fill(0));
+  for (let i = before.length - 1; i >= 0; i--) for (let j = after.length - 1; j >= 0; j--) {
+    const w = weight(before[i], after[j]);
+    best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], w ? w + best[i + 1][j + 1] : 0);
+  }
+  const pairs: Pair[] = [];
+  for (let i = 0, j = 0; i < before.length && j < after.length;) {
+    const w = weight(before[i], after[j]);
+    if (w && best[i][j] === w + best[i + 1][j + 1]) pairs.push([before[i++], after[j++]]);
+    else if (best[i][j] === best[i + 1][j]) i++;
+    else j++;
+  }
+  return pairs;
+}
+
+/** Says which stop of the old page is which stop of the new one. Selectors shift when siblings change,
+ *  so what a control is called counts for more than where it sits. */
+function match(before: TabStop[], after: TabStop[]): Pair[] {
+  const pairs = aligned(before, after);
+  const left = new Set(before), right = new Set(after);
+  for (const [a, b] of pairs) { left.delete(a); right.delete(b); }
+  const hasId = (s: TabStop) => /^#\S+$/.test(s.selector);
+  // What is left over moved, or changed.
+  const passes: ((s: TabStop) => string | null)[] = [
+    s => (hasId(s) ? s.selector : null),
+    s => (s.name ? JSON.stringify([s.tag, s.role, s.name]) : null),
+    s => (s.name ? JSON.stringify([s.role, s.name]) : null),
+    s => (s.name ? s.name : null),
+    // Same place and same link target or field name, different text: renamed. Place alone is not
+    // enough, or swapping one button for an unrelated one would pass as a rename.
+    s => (s.hint ? JSON.stringify([s.tag, s.selector, s.hint]) : null),
+  ];
+  for (const keyOf of passes) {
+    const waiting = new Map<string, TabStop[]>();
+    for (const stop of right) {
+      const key = keyOf(stop);
+      if (key !== null) waiting.set(key, [...(waiting.get(key) ?? []), stop]);
+    }
+    for (const stop of left) {
+      const key = keyOf(stop);
+      const other = key === null ? undefined : waiting.get(key)?.shift();
+      if (other) { pairs.push([stop, other]); left.delete(stop); right.delete(other); }
+    }
+  }
+  return pairs;
+}
+
+/** The longest run of pairs, in the order given, whose old positions still increase. */
+function longestRun(pairs: Pair[]): Pair[] {
+  const best: Pair[][] = [];
+  for (const pair of pairs) {
+    let run: Pair[] = [];
+    for (const earlier of best) if (earlier[earlier.length - 1][0].index < pair[0].index && earlier.length > run.length) run = earlier;
+    best.push([...run, pair]);
+  }
+  return best.reduce((a, b) => (b.length > a.length ? b : a), [] as Pair[]);
+}
+
+/** The fewest pairs that have to move to turn the old order into the new one. When a walk started
+ *  part-way through its page, only the order around the circle means anything. */
+function movedPairs(pairs: Pair[], circular: boolean): Pair[] {
+  const inNewOrder = [...pairs].sort((a, b) => a[1].index - b[1].index);
+  let kept = longestRun(inNewOrder);
+  for (let i = 1; circular && i < inNewOrder.length; i++) {
+    const run = longestRun([...inNewOrder.slice(i), ...inNewOrder.slice(0, i)]);
+    if (run.length > kept.length) kept = run;
+  }
+  const still = new Set(kept);
+  return inNewOrder.filter(pair => !still.has(pair));
+}
+
+/** The issues of the new page that the old page did not have. Matched by selector or markup, one for one. */
+function newIssues(before: Issue[], after: Issue[], same: (a: Issue, b: Issue) => boolean): Issue[] {
+  const old = [...before];
+  return after.filter(issue => {
+    const i = old.findIndex(o => same(o, issue));
+    if (i < 0) return true;
+    old.splice(i, 1);
+    return false;
+  });
+}
+
+export function diffKeyboard(before: AuditReport, after: AuditReport): KeyboardDiff {
+  const pairs = match(before.tabOrder, after.tabOrder);
+  const matchedOld = new Set(pairs.map(p => p[0])), matchedNew = new Map(pairs.map(p => [p[1], p[0]]));
+  const oldEnd = before.walkEnd ?? "complete", newEnd = after.walkEnd ?? "complete";
+  const unseen = before.tabOrder.filter(s => !matchedOld.has(s));
+  const newGaveUp = GAVE_UP.includes(newEnd);
+  const added = after.tabOrder.filter(s => !matchedNew.has(s));
+
+  const of = (report: AuditReport, rule: string) => report.issues.filter(i => i.rule === rule);
+  const sameElement = (a: Issue, b: Issue) => a.selector === b.selector || (!!a.html && a.html === b.html);
+  // A trap is the same one if it holds any of the same controls; a worse one is new.
+  const oldSelector = new Map(pairs.map(p => [p[1].selector, p[0].selector]));
+  const trapped = newIssues(of(before, "keyboard-trap"), of(after, "keyboard-trap"),
+    (a, b) => !(a.severity !== "critical" && b.severity === "critical") &&
+      (b.cycle ?? [b.selector]).some(s => (a.cycle ?? [a.selector]).includes(oldSelector.get(s) ?? s)));
+
+  // If only the old walk was held, everything it saw can still be checked against a full new walk.
+  const complete = !GAVE_UP.includes(oldEnd) && !newGaveUp && newEnd !== "trap" && newEnd !== "modal";
+
+  const notes: string[] = [];
+  if (GAVE_UP.includes(oldEnd) || newGaveUp) notes.push("A keyboard walk gave up before the end of the page, so this comparison is incomplete.");
+  if (oldEnd === "trap" && newEnd === "trap" && !trapped.length) notes.push("Both versions have a keyboard trap. Controls after it were not compared.");
+  if (oldEnd === "modal" || newEnd === "modal") notes.push("An open dialog keeps keyboard focus inside it, so controls behind it were not compared.");
+  for (const [side, report] of [["Before", before], ["After", after]] as const)
+    for (const note of report.notes) if (/focus|walk|Tab|dialog|iframe/i.test(note)) notes.push(`${side}: ${note}`);
+  if (!before.tabOrder.length && !after.tabOrder.length) notes.push("Neither version has a tab stop. Check that the pages rendered.");
+
+  return {
+    tool: "tabstop", version: VERSION,
+    before: { target: before.target, stops: before.tabOrder.length, walkEnd: oldEnd },
+    after: { target: after.target, stops: after.tabOrder.length, walkEnd: newEnd },
+    complete,
+    lost: newGaveUp ? [] : unseen,
+    added,
+    moved: movedPairs(pairs, !!(before.startsMidPage || after.startsMidPage)).map(([a, b]) => ({ name: b.name, selector: b.selector, from: a.index, to: b.index })),
+    renamed: pairs.filter(([a, b]) => a.name !== b.name).map(([a, b]) => ({ selector: b.selector, from: a.name, to: b.name })),
+    focusLost: after.tabOrder.filter(s => s.focusVisible === false && matchedNew.get(s)?.focusVisible !== false),
+    trapped,
+    unreachable: newIssues(of(before, "keyboard-unreachable"), of(after, "keyboard-unreachable"), sameElement),
+    notChecked: newGaveUp ? unseen : [],
+    notes,
+  };
+}
+
+const found: Record<FailKind, (d: KeyboardDiff) => unknown[]> = {
+  lost: d => d.lost, trapped: d => d.trapped, focus: d => d.focusLost,
+  unreachable: d => d.unreachable, reordered: d => d.moved, incomplete: d => (d.complete ? [] : [d]), added: d => d.added,
+};
+
+/** Which of the requested kinds of difference are present. */
+export function diffFailures(diff: KeyboardDiff, failOn: readonly FailKind[] = DEFAULT_FAIL_ON): FailKind[] {
+  return failOn.filter(kind => found[kind](diff).length > 0);
+}
+
+export function toDiffMarkdown(diff: KeyboardDiff, options: { label?: string; failOn?: readonly FailKind[] } = {}): string {
+  const failed = diffFailures(diff, options.failOn);
+  const headline = failed.some(k => k !== "incomplete") ? "❌ Keyboard access changed for the worse"
+    : !diff.complete ? "⚠️ Incomplete comparison: only part of the page was checked" : "✅ No keyboard regressions found";
+  const lines = [`## ${headline}${options.label ? `: ${inline(options.label)}` : ""}`, "",
+    `Tab stops: ${diff.before.stops} before, ${diff.after.stops} after. Before: ${code(diff.before.target)} · After: ${code(diff.after.target)}`, ""];
+
+  const table = (title: string, head: string[], rows: string[][]) => {
+    if (!rows.length) return;
+    lines.push(`### ${title} (${rows.length})`, "", `| ${head.join(" | ")} |`, `|${head.map(() => "---").join("|")}|`,
+      ...rows.map(r => `| ${r.join(" | ")} |`), "");
+  };
+  const list = (title: string, issues: Issue[]) => {
+    if (issues.length) lines.push(`### ${title} (${issues.length})`, "", ...issues.map(i => `- ${inline(i.message)} ${code(i.selector)}`), "");
+  };
+  const stops = (title: string, position: string, items: TabStop[]) => table(title, [position, "Control", "Name", "Element"],
+    items.map(s => [String(s.index), inline(s.role || s.tag), inline(s.name) || "—", tableCode(s.selector)]));
+
+  list("Keyboard traps", diff.trapped);
+  stops("Lost: Tab no longer reaches these", "Was stop", diff.lost);
+  list("Mouse only: new controls Tab cannot reach", diff.unreachable);
+  stops("No visible focus", "Stop", diff.focusLost);
+  table("Reordered", ["Name", "Element", "Was stop", "Now stop"],
+    diff.moved.map(m => [inline(m.name) || "—", tableCode(m.selector), String(m.from), String(m.to)]));
+  stops("Added", "Stop", diff.added);
+  table("Renamed", ["Element", "Was", "Now"], diff.renamed.map(r => [tableCode(r.selector), inline(r.from) || "—", inline(r.to) || "—"]));
+  stops("Not checked: the walk ended early", "Was stop", diff.notChecked);
+  if (diff.notes.length) lines.push("### Limits of this run", "", ...diff.notes.map(n => `- ${inline(n)}`), "");
+  lines.push("_Automated keyboard comparison by [tabstop](https://github.com/akshayjpatil/tabstop). It does not replace testing with a keyboard and a screen reader._", "");
+  return lines.join("\n");
+}

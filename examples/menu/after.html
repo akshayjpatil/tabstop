@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><title>Acme</title>
+<style>
+  nav ul { display: flex; gap: 16px; list-style: none; padding: 0 }
+  nav a, .trigger { cursor: pointer; display: inline-block; min-height: 32px; min-width: 32px; font: inherit }
+  .submenu { display: none; position: absolute; flex-direction: column; background: #fff }
+  .has-menu.open .submenu { display: flex }
+</style>
+</head>
+<body>
+<nav aria-label="Main">
+  <ul>
+    <li><a href="#home">Home</a></li>
+    <li class="has-menu">
+      <div class="trigger" onclick="this.parentElement.classList.toggle('open')">Products</div>
+      <ul class="submenu">
+        <li><a href="#widgets">Widgets</a></li>
+        <li><a href="#gadgets">Gadgets</a></li>
+      </ul>
+    </li>
+    <li><a href="#pricing">Pricing</a></li>
+  </ul>
+</nav>
+<main><h1>Acme</h1><p><a href="#start">Get started</a></p></main>
+</body>
+</html>

@@ -5,7 +5,7 @@ import type { AuditReport } from "./types.js";
 
 const oneLine = (s: string) => s.replace(/[\s\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, " ").trim();
 
-function inline(s: string): string {
+export function inline(s: string): string {
   return oneLine(s)
     .replace(/[\\`*[\]<>|~]/g, "\\$&")
     .replace(/(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])/g, "\\_") // underscores inside words are harmless
@@ -13,7 +13,7 @@ function inline(s: string): string {
 }
 
 /** Code span fenced with more backticks than the text contains. */
-function code(s: string): string {
+export function code(s: string): string {
   const text = oneLine(s);
   const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map(m => m[0].length));
   const fence = "`".repeat(longest + 1);
@@ -21,7 +21,7 @@ function code(s: string): string {
 }
 
 /** Tables split on pipes even inside code. An already escaped pipe becomes the equivalent CSS hex escape. */
-const tableCode = (s: string) => code(s.replace(/\\\|/g, "\\7c ").replace(/\|/g, "\\|"));
+export const tableCode = (s: string) => code(s.replace(/\\\|/g, "\\7c ").replace(/\|/g, "\\|"));
 
 export function toMarkdown(r: AuditReport): string {
   const lines: string[] = [];
@@ -30,9 +30,15 @@ export function toMarkdown(r: AuditReport): string {
     `(${r.summary.critical} critical, ${r.summary.serious} serious, ${r.summary.moderate} moderate, ${r.summary.minor} minor) · ` +
     `mode: ${r.mode} · ${r.timestamp}`, "");
   if (r.notes.length) lines.push("**Limits of this run:**", "", ...r.notes.map(n => `- ${inline(n)}`), "");
+  const std = r.standard;
+  if (std) lines.push(`## Standard: ${std.name}`, "",
+    `${std.region} · WCAG ${std.wcag} Level AA · ${std.status} · applies to: ${std.appliesTo}`, "",
+    `${std.relevantCount} finding(s) on criteria it references, ${std.beyondCount} outside it. The score counts all findings.`, "",
+    ...std.milestones.map(m => `- ${m.date} (${m.upcoming ? "upcoming" : "in effect"}): ${m.who}`),
+    ...std.obligations.map(o => `- Also check: ${o}`), "", std.note, "");
   if (!r.issues.length) lines.push("No issues found by these automated checks. Still test with a keyboard and a real screen reader.", "");
   for (const i of r.issues) {
-    lines.push(`## [${i.severity}] ${inline(i.rule)} — ${inline(i.wcag.startsWith("WCAG") ? i.wcag : "WCAG " + i.wcag)}`, "",
+    lines.push(`## [${i.severity}] ${inline(i.rule)} — ${inline(i.wcag.startsWith("WCAG") ? i.wcag : "WCAG " + i.wcag)}${i.outsideStandard ? " (outside the chosen standard)" : ""}`, "",
       inline(i.message), "", `- **Element:** ${code(i.selector)}`);
     if (i.html) lines.push(`- **HTML:** ${code(i.html)}`);
     lines.push(`- **Fix:** ${inline(i.fix)}`, "");

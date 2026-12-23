@@ -9,12 +9,20 @@ import { z } from "zod";
 import { VERSION } from "./engine.js";
 import { runInProcess, isolatedRunner, type RunJob } from "./jobs.js";
 import { toMarkdown } from "./report.js";
+import { STANDARDS, standardsToMarkdown, withStandard } from "./standards.js";
+import type { AuditReport } from "./types.js";
 
 const KEYBOARD_RULES = new Set(["keyboard-trap", "keyboard-unreachable", "focus-obscured", "modal-focus-escape", "focus-visible", "positive-tabindex"]);
 const httpUrl = z.url({ protocol: /^https?$/, error: "url must be an absolute http:// or https:// URL" });
 const format = z.enum(["markdown", "json"]).default("markdown");
 const mode = z.enum(["auto", "dom", "browser"]).default("auto")
   .describe("auto: use a real browser when one is available, else static DOM analysis. dom: never start a browser. browser: fail if no browser is available.");
+const standard = z.enum(STANDARDS.map(s => s.id) as [string, ...string[]]).optional()
+  .describe("Mark which findings a standard or mandate references. See list_standards. Not a compliance verdict.");
+const render = (r: AuditReport, format: string, id?: string) => {
+  const report = id ? withStandard(r, id) : r;
+  return format === "json" ? JSON.stringify(report, null, 2) : toMarkdown(report);
+};
 
 export interface ServerOptions {
   /** false = refuse to audit loopback/private addresses (what the HTTP server uses). Default true. */
@@ -42,22 +50,29 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess }: 
   server.registerTool("audit_url", {
     title: "Audit a URL for accessibility",
     description: "Audit a live web page for WCAG 2.2 AA issues: axe-core violations, keyboard tab order, focus visibility, headings, landmarks, labels, alt text. Returns a markdown report with score, severity, WCAG criterion, selector, and a concrete fix per issue. Set format=json for structured output.",
-    inputSchema: { url: httpUrl, format, mode },
+    inputSchema: { url: httpUrl, format, mode, standard },
     annotations: annotations(true),
-  }, ({ url, format, mode }, { signal }) => attempt(`Audit of ${url}`, async () => {
+  }, ({ url, format, mode, standard }, { signal }) => attempt(`Audit of ${url}`, async () => {
     const r = await run("auditUrl", [url, { mode, allowPrivateNetwork }], signal);
-    return format === "json" ? JSON.stringify(r, null, 2) : toMarkdown(r);
+    return render(r, format, standard);
   }));
 
   server.registerTool("audit_html", {
     title: "Audit an HTML string for accessibility",
     description: "Audit raw HTML (e.g. a component's rendered output or a file's contents) for WCAG 2.2 AA issues with fixes. Returns markdown or JSON.",
-    inputSchema: { html: z.string(), format },
+    inputSchema: { html: z.string(), format, standard },
     annotations: annotations(false),
-  }, ({ html, format }, { signal }) => attempt("Audit", async () => {
+  }, ({ html, format, standard }, { signal }) => attempt("Audit", async () => {
     const r = await run("auditHtml", [html], signal);
-    return format === "json" ? JSON.stringify(r, null, 2) : toMarkdown(r);
+    return render(r, format, standard);
   }));
+
+  server.registerTool("list_standards", {
+    title: "List accessibility standards and mandates",
+    description: "List the standards and legal mandates that audit_url and audit_html accept as `standard`, with region, WCAG version, who they apply to and dates. Use it to pick one for the user's organization and location. Not legal advice.",
+    inputSchema: {},
+    annotations: annotations(false),
+  }, () => text(standardsToMarkdown()));
 
   server.registerTool("keyboard_walkthrough", {
     title: "Keyboard tab-order walkthrough",
