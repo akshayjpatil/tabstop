@@ -79,7 +79,7 @@ triage number, not a measure of conformance.
 
 `--fix` and `suggest_fixes` make deterministic edits to HTML:
 
-- Adds a missing `lang`, cleans up positive `tabindex`, hardens `target="_blank"` links.
+- Fills a missing `lang` only from a language the page already declares, cleans up positive `tabindex`, hardens `target="_blank"` links.
 - Labels a form control only from its placeholder text, never from `name`.
 - Flags images that lack `alt` with a TODO; they stay reported until described.
 - Leaves JSX source untouched and returns a TODO.

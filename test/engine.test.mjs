@@ -30,10 +30,10 @@ test("inaccessible fixture catches the known violations", async () => {
 test("fix mode applies safe deterministic fixes only", async () => {
   const src = await fixture("inaccessible.html");
   const { output, applied, todos } = fixHtml(src);
-  assert.match(output, /<html lang="en">/);
+  assert.doesNotMatch(output, /<html lang/); // language is never guessed
   assert.match(output, /alt="" data-tabstop-todo/);
   assert.doesNotMatch(output, /tabindex="[1-9]/);
   assert.match(output, /aria-label="Your name"/);
-  assert.ok(applied.length >= 3);
+  assert.ok(applied.length >= 2);
   assert.ok(todos.length >= 1); // alt text is never invented
 });

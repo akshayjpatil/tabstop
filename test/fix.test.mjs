@@ -60,15 +60,20 @@ test("placeholder text is escaped", () => {
     `<input placeholder='Say "hi" &amp;amp; <go>' aria-label="Say &quot;hi&quot; &amp;amp; &lt;go&gt;">`);
 });
 
-test("lang is added or filled, with a todo to confirm it", () => {
+test("lang is copied from what the page declares, never guessed", () => {
   for (const [src, want] of [
-    [`<html><body></body></html>`, `<html lang="en"><body></body></html>`],
-    [`<html lang=""><body></body></html>`, `<html lang="en"><body></body></html>`],
-    [`<HTML class=a LANG><body></body></html>`, `<HTML class=a lang="en"><body></body></html>`],
+    [`<html xml:lang="fr"><body></body></html>`, `<html xml:lang="fr" lang="fr"><body></body></html>`],
+    [`<HTML class=a LANG><meta property="og:locale" content="pt_BR"></html>`, `<HTML class=a lang="pt-BR"><meta property="og:locale" content="pt_BR"></html>`],
+    [`<html lang=""><meta http-equiv="Content-Language" content="de"></html>`, `<html lang="de"><meta http-equiv="Content-Language" content="de"></html>`],
+  ]) assert.equal(out(src), want);
+  for (const src of [
+    `<html><body>Bonjour</body></html>`,
+    `<html lang=""><body></body></html>`,
+    `<html><meta property="og:locale" content='"><script>'></html>`,
   ]) {
     const r = fixHtml(src);
-    assert.equal(r.output, want);
-    assert.ok(r.todos.some(t => /language/i.test(t)));
+    assert.equal(r.output, src);
+    assert.match(r.todos[0], /lang/);
   }
   unchanged(`<html lang="fr"><body></body></html>`);
   unchanged(`<p>fragment</p>`);
@@ -107,7 +112,7 @@ test("target=_blank gets noopener, keeping existing rel tokens", () => {
 
 test("untouched bytes are preserved: BOM, CRLF, doctype, quoting, astral characters", () => {
   const src = "\uFEFF<!DOCTYPE html>\r\n<HTML>\r\n<body>\r\n  😀 <img\r\n    src='a.png'\r\n  />\r\n  <br/>\r\n</body>\r\n</html>\r\n";
-  assert.equal(out(src), src.replace("<HTML>", `<HTML lang="en">`).replace("'a.png'", `'a.png' alt="" ${TODO}`));
+  assert.equal(out(src), src.replace("'a.png'", `'a.png' alt="" ${TODO}`));
 });
 
 test("reconstructed formatting elements are only edited once", () => {

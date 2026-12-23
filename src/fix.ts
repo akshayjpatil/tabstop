@@ -29,8 +29,9 @@ export function fixHtml(source: string): FixResult {
   const elements = elementsOf(parseDocumentOrFragment(source));
   const labelled = labelledElements(elements);
   const splices: Splice[] = [];
+  const applied: string[] = [];
   const todos: string[] = [];
-  const counts = { lang: 0, alt: 0, tabindex: 0, rel: 0 };
+  const counts = { alt: 0, tabindex: 0, rel: 0 };
   const labels: string[] = [];
   const seen = new Set<number>();
 
@@ -46,14 +47,15 @@ export function fixHtml(source: string): FixResult {
 
     // 1. Document language.
     if (isHtml && name === "html" && !attr(el, "lang")?.trim()) {
-      if (attr(el, "xml:lang")?.trim()) {
-        todos.push('<html> has xml:lang but no lang attribute: add lang with the page\'s language');
-      } else {
+      const language = declaredLanguage(elements);
+      if (language) {
         const existing = tag.attrs.lang;
-        if (existing) splices.push({ ...existing, text: 'lang="en"' });
-        else additions.push('lang="en"');
-        todos.push('Confirm the page language: lang="en" was assumed');
-        counts.lang++;
+        const text = `lang="${language}"`;
+        if (existing) splices.push({ ...existing, text });
+        else additions.push(text);
+        applied.push(`Added ${text} to <html> from the language the page already declares`);
+      } else {
+        todos.push('<html> needs a lang attribute: add the language the page is written in, e.g. lang="en"');
       }
     }
 
@@ -114,8 +116,6 @@ export function fixHtml(source: string): FixResult {
     }
   }
 
-  const applied: string[] = [];
-  if (counts.lang) applied.push('Added lang="en" to <html> (change if the page is not English)');
   if (counts.alt) applied.push(`Added alt="" placeholders to ${counts.alt} image(s), flagged data-tabstop-todo`);
   applied.push(...labels);
   if (counts.tabindex) applied.push(`Neutralised ${counts.tabindex} positive tabindex value(s) — verify DOM order gives a logical tab sequence`);
@@ -205,6 +205,19 @@ function repeats(source: string, tag: Range, name: string): boolean {
 }
 
 // ---- element rules -----------------------------------------------------
+
+/** The language the author already states elsewhere (xml:lang, Content-Language or
+ *  og:locale). Never a default: a wrong lang is worse for screen readers than none. */
+function declaredLanguage(elements: Tree.Element[]): string | undefined {
+  const root = elements.find(el => el.tagName === "html");
+  const meta = (key: string, value: string) =>
+    elements.find(el => el.tagName === "meta" && attr(el, key)?.toLowerCase() === value);
+  const candidates = [
+    root && attr(root, "xml:lang"),
+    ...[meta("http-equiv", "content-language"), meta("property", "og:locale")].map(el => el && attr(el, "content")),
+  ];
+  return candidates.map(c => c?.trim().replace(/_/g, "-")).find(c => c && /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(c));
+}
 
 function isHiddenOrDecorative(el: Tree.Element): boolean {
   const role = attr(el, "role")?.trim().split(/\s+/)[0].toLowerCase();
