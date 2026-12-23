@@ -1,6 +1,7 @@
 {
   "name": "tabstop",
   "version": "0.1.0",
+  "mcpName": "io.github.akshayjpatil/tabstop",
   "description": "The accessibility agent that tabs through your page. Scanners check your DOM; tabstop checks your tab order. MCP server + Agent Skill for ChatGPT, Claude, Copilot, Perplexity, Cursor, Gemini and every MCP client.",
   "type": "module",
   "license": "MIT",
@@ -20,6 +21,7 @@
     "start": "node dist/cli.js mcp --http",
     "demo": "npm run build && node dist/cli.js audit test/fixtures/inaccessible.html; true",
     "bundle:mcpb": "node scripts/build-mcpb.mjs",
+    "check:manifests": "node scripts/check-manifests.mjs",
     "prepublishOnly": "npm test"
   },
   "engines": { "node": "^22.22.2 || ^24.15.0 || >=26.0.0" },

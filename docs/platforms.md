@@ -1,15 +1,26 @@
 # tabstop on every platform — config snippets
 
+**The `tabstop` npm package is not published yet.** Until it is, replace
+`"command": "npx", "args": ["-y", "tabstop", "mcp"]` below with
+`"command": "node", "args": ["/absolute/path/to/tabstop/dist/cli.js", "mcp"]`
+after `npm ci && npm run build` in a clone.
+
+For measured keyboard checks, give the server a Chromium
+(`"env": { "TABSTOP_CHROMIUM_PATH": "/path/to/chrome" }`, or
+`npx playwright-core install chromium`).
+
 Local (stdio) everywhere Node runs:
 `{ "mcpServers": { "tabstop": { "command": "npx", "args": ["-y", "tabstop", "mcp"] } } }`
-Remote (Streamable HTTP): `https://<your-host>/mcp` (deploy the repo Dockerfile).
+Remote (Streamable HTTP): `https://<your-host>/mcp` (deploy the repo Dockerfile; it includes
+Chromium, and refuses private-network targets unless
+`TABSTOP_ALLOW_PRIVATE_NETWORK=1`).
 
 - **ChatGPT / Codex** — plugin manifest `plugin.json` (+ `.codex-plugin/plugin.json`
   compat), skill in `skills/tabstop/`, servers in `mcp.json`. Or add the remote
   URL as a custom connector.
 - **Claude Code / Claude.ai** — `.claude-plugin/plugin.json` + marketplace.json;
   `/plugin marketplace add akshayjpatil/tabstop`. Desktop: MCPB bundle
-  (`npm run bundle:mcpb`, manifest.json).
+  (`npm run bundle:mcpb`, manifest.json; includes production dependencies, not a browser).
 - **GitHub Copilot** — `agents/tabstop.agent.md`, `skills/`, `.mcp.json`,
   marketplace `.github/plugin/marketplace.json`.
 - **Perplexity** — Settings → Connectors → Add custom connector → remote URL.
