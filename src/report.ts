@@ -5,7 +5,7 @@ import type { AuditReport } from "./types.js";
 
 const oneLine = (s: string) => s.replace(/[\s\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, " ").trim();
 
-function inline(s: string): string {
+export function inline(s: string): string {
   return oneLine(s)
     .replace(/[\\`*[\]<>|~]/g, "\\$&")
     .replace(/(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])/g, "\\_") // underscores inside words are harmless
@@ -13,7 +13,7 @@ function inline(s: string): string {
 }
 
 /** Code span fenced with more backticks than the text contains. */
-function code(s: string): string {
+export function code(s: string): string {
   const text = oneLine(s);
   const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map(m => m[0].length));
   const fence = "`".repeat(longest + 1);
@@ -21,7 +21,7 @@ function code(s: string): string {
 }
 
 /** Tables split on pipes even inside code. An already escaped pipe becomes the equivalent CSS hex escape. */
-const tableCode = (s: string) => code(s.replace(/\\\|/g, "\\7c ").replace(/\|/g, "\\|"));
+export const tableCode = (s: string) => code(s.replace(/\\\|/g, "\\7c ").replace(/\|/g, "\\|"));
 
 export function toMarkdown(r: AuditReport): string {
   const lines: string[] = [];

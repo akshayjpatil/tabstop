@@ -75,6 +75,28 @@ mode before reading anything into a missing finding.
 Score = 100 − 15·critical − 8·serious − 4·moderate − 1·minor (floor 0). It is a
 triage number, not a measure of conformance.
 
+## Keyboard diff
+
+`tabstop diff <before> <after>` tabs through two versions of a page (URLs or
+HTML files) in a real browser and reports tab stops that were lost, added,
+reordered, trapped, or are without visible focus, and new controls only a mouse
+can use. It exits `1` on any of these except added stops (`--fail-on` changes
+that). It exits `2` if nothing was found but only part of the page could be
+checked: the walk gave up, or a trap or open dialog held it. A site that always
+opens a dialog on load needs `--fail-on` without `incomplete`.
+
+```bash
+node dist/cli.js diff examples/menu/before.html examples/menu/after.html
+```
+
+The sample turns a menu button into a clickable `div`; the report names the
+three tab stops that are gone.
+
+Controls are matched by name, id and position. A control whose text changed is
+reported as renamed only if it keeps its id, link target or field name;
+otherwise it shows as one lost and one added. A control inside a menu that closes when focus
+leaves can be counted as visibly focused because the menu itself changes.
+
 ## Fix mode
 
 `--fix` and `suggest_fixes` make deterministic edits to HTML:
@@ -154,16 +176,22 @@ the hosting notes in [`PUBLISHING.md`](PUBLISHING.md) first.
 
 ## CI
 
+[`examples/keyboard-diff.yml`](examples/keyboard-diff.yml) fails a PR that
+breaks keyboard access, using this repo's GitHub Action (`action.yml`). The
+report is written to the job summary. The action runs the page's scripts, so use
+it on `pull_request`, not `pull_request_target`.
+
 [`examples/pr-audit.yml`](examples/pr-audit.yml) fails a PR on a low score.
 This repo runs its tests and audits its own fixture in
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ## Roadmap
 
-- v0.2: hosted remote MCP with OAuth (DCR) for one-click ChatGPT/Perplexity;
-  screen-reader announcement simulation; JSX/TSX source fixes with AST.
-- v0.3: PR review comments (GitHub App), component-level Storybook audits,
-  regression diffing of tab order between deploys.
+- v0.2: before-and-after keyboard check on pull requests (`tabstop diff` and the
+  GitHub Action).
+- Later: hosted remote MCP with OAuth (DCR) for one-click ChatGPT/Perplexity;
+  screen-reader announcement simulation; JSX/TSX source fixes with AST; PR
+  review comments (GitHub App); component-level Storybook audits.
 
 ## License
 

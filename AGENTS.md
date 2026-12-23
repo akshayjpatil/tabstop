@@ -45,6 +45,8 @@ differentiators, in priority order:
   reported until described), labels from placeholder text only (never `name`),
   positive-tabindex cleanup, `rel=noopener`. JSX source is left untouched with a
   TODO. **Never invent alt text or content.** No LLM key required in the core.
+- `src/diff.ts`, `src/compare.ts` — before-and-after comparison of two browser
+  keyboard walks. `action.yml` + `scripts/action.mjs` run it on pull requests.
 - `src/mcp.ts` — MCP server, stdio + stateless Streamable HTTP (`$PORT/mcp`,
   `/health`). Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`,
   `suggest_fixes`.
@@ -53,7 +55,7 @@ differentiators, in priority order:
 - `src/jobs.ts` — runs HTTP-mode audits in time- and memory-limited child
   processes that are fully cleaned up.
 - `src/cli.ts` — `tabstop audit <url|file> [--mode auto|dom|browser] [--json]
-  [--fix] [--min-score N]`, `tabstop mcp [--http]`. URLs default to `auto`, local
+  [--fix] [--min-score N]`, `tabstop diff <before> <after>`, `tabstop mcp [--http]`. URLs default to `auto`, local
   files to `dom`. Exit 0 pass, 1 gate failed, 2 usage/error.
 - `src/net.ts` — network guard: the HTTP server refuses private-network
   addresses unless `TABSTOP_ALLOW_PRIVATE_NETWORK=1`; stdio and CLI allow them.
