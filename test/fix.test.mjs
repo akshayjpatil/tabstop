@@ -158,3 +158,94 @@ test("HTML with scripts and template syntax is not mistaken for JSX", () => {
     `<DIV><IMG SRC=a></DIV>`,
   ]) assert.match(out(src), /alt=""/i, src);
 });
+
+test("server template code inside a tag leaves the whole source alone", () => {
+  for (const src of [
+    `<img src="a" <% if x %>alt="y"<% end %>>`,
+    `<img src="a"><input placeholder="<?= $x ?>">`,
+    `<div <?php echo $attrs ?>></div><img src=a>`,
+    `<img src=a {% if d %}alt=""{% endif %}>`,
+    `<img src=a {% if a > b %}alt="x"{% endif %}>`,
+    `<img src=a {{#if d}}alt="x"{{/if}}>`,
+  ]) {
+    const r = fixHtml(src);
+    assert.equal(r.output, src);
+    assert.deepEqual(r.applied, []);
+    assert.equal(r.todos.length, 1, src);
+    assert.match(r.todos[0], /template/i);
+  }
+});
+
+test("template syntax in values or text does not block other fixes", () => {
+  for (const src of [
+    `<?xml version="1.0"?>\n<img src=a>`,
+    `<p><% total %> and 5 <% 6</p><img src=a>`,
+    `<a href="{% url 'x' %}" class="{% if a %}b{% endif %}">x</a><img src=a>`,
+    `<a href=/u/{{ id }} data-u={% url %}>x</a><img src=a>`,
+  ]) assert.match(out(src), /<img src=a alt=""/, src);
+});
+
+test("a placeholder containing template syntax is never copied", () => {
+  for (const p of ["{{ label }}", "{% trans 'Name' %}", "${name}", "<? $x"]) {
+    const r = fixHtml(`<input placeholder="${p}">`);
+    assert.equal(r.output, `<input placeholder="${p}">`);
+    assert.match(r.todos[0], /label/);
+  }
+});
+
+test("an unquoted template rel is not rewritten", () => {
+  unchanged(`<a target=_blank rel={{ rel }}>x</a>`);
+});
+
+test("framework bindings count as the attribute being present", () => {
+  for (const src of [
+    `<img src=a :alt="desc">`,
+    `<img src=a [alt]="desc">`,
+    `<img src=a [attr.alt]="desc">`,
+    `<img src=a v-bind:alt="desc">`,
+    `<img src=a x-bind:alt="desc">`,
+    `<img src=a bind-alt="desc">`,
+    `<img {src} {alt}>`,
+    `<img v-bind="attrs">`,
+    `<img ...attributes>`,
+    `<img src=a :role="r">`,
+    `<input :aria-label="l" placeholder="p">`,
+    `<input [attr.aria-label]="l" placeholder="p">`,
+    `<input [ariaLabel]="l" placeholder="p">`,
+    `<input v-bind="$attrs" placeholder="p">`,
+    `<input :title="t" placeholder="p">`,
+    `<label :for="id">Name</label><input :id="id" placeholder="p">`,
+    `<label><span v-text="t"></span><input placeholder="p"></label>`,
+    `<a target=_blank :rel="r">x</a>`,
+    `<a target=_blank [attr.rel]="r">x</a>`,
+    `<html :lang="l"><body></body></html>`,
+    `<html [attr.lang]="l"><body></body></html>`,
+  ]) {
+    const r = fixHtml(src);
+    assert.equal(r.output, src);
+    assert.deepEqual(r.todos, [], src);
+  }
+  assert.equal(out(`<a :href="u" tabindex="2">x</a>`), `<a :href="u">x</a>`);
+});
+
+test("a name copied from a placeholder gets a todo for a visible label", () => {
+  const r = fixHtml(`<input placeholder="e.g. 10">`);
+  assert.equal(r.todos.length, 1);
+  assert.match(r.todos[0], /e\.g\. 10.*visible <label>/);
+});
+
+// Generous limits: each of these took many seconds (or overflowed) when quadratic.
+test("large and hostile inputs finish quickly", { timeout: 60_000 }, () => {
+  for (const src of [
+    "<img>".repeat(40_000),
+    "<img ".repeat(40_000),
+    "<input placeholder=a>".repeat(10_000),
+    "<label>x".repeat(5_000) + "</label>".repeat(5_000),
+    "<!---->".repeat(30) + "x",
+    "<!---->".repeat(20_000) + "x",
+  ]) {
+    const start = performance.now();
+    fixHtml(src);
+    assert.ok(performance.now() - start < 5000, `${src.slice(0, 20)} took ${performance.now() - start} ms`);
+  }
+});
