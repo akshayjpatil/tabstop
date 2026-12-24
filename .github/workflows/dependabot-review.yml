@@ -1,0 +1,115 @@
+# Reviews Dependabot pull requests. It comments; it never approves or merges. Tests run in ci.yml.
+#
+# "checks" needs no setup. "agent" runs only if ANTHROPIC_API_KEY is stored as a *Dependabot* secret
+# (Settings > Secrets and variables > Dependabot); Dependabot runs cannot read Actions secrets.
+name: Dependabot review
+on: pull_request
+permissions:
+  contents: read
+concurrency:
+  group: dependabot-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - id: meta
+        uses: dependabot/fetch-metadata@v3
+      - id: advisories
+        name: Known vulnerabilities and licenses in the change
+        uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: moderate
+          fail-on-scopes: runtime, development
+          comment-summary-in-pr: on-failure
+      - name: Comment with what needs a person
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.html_url }}
+          NAMES: ${{ steps.meta.outputs.dependency-names }}
+          UPDATE: ${{ steps.meta.outputs.update-type }}
+          ECOSYSTEM: ${{ steps.meta.outputs.package-ecosystem }}
+          ADVISORIES: ${{ steps.advisories.outcome }}
+        run: |
+          notes=()
+          [ "$ADVISORIES" = success ] || notes+=("The dependency review did not pass. Read its result before anything else.")
+          case "$UPDATE" in
+            version-update:semver-patch|version-update:semver-minor) ;;
+            version-update:semver-major) notes+=("Major update: read the breaking changes.") ;;
+            *) notes+=("The size of this update is unknown.") ;;
+          esac
+          case ",${NAMES// /}," in
+            *,axe-core,*) notes+=("axe-core decides much of what tabstop reports: compare findings and scores.") ;;
+          esac
+          [ "$ECOSYSTEM" != github_actions ] || notes+=("CI does not run publish.yml: check any action it uses against the release notes.")
+
+          {
+            echo "### Dependabot review"
+            echo
+            echo "\`${NAMES//\`/}\` (${UPDATE#version-update:})"
+            echo
+            if [ ${#notes[@]} -eq 0 ]; then
+              echo "Nothing flagged. Merge once CI is green."
+            else
+              echo "Look before merging:"
+              printf -- '- %s\n' "${notes[@]}"
+            fi
+          } > "$RUNNER_TEMP/comment.md"
+          cat "$RUNNER_TEMP/comment.md" >> "$GITHUB_STEP_SUMMARY"
+          gh pr comment "$PR" --body-file "$RUNNER_TEMP/comment.md"
+
+  agent:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+    steps:
+      - if: env.HAS_KEY == 'true'
+        uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Save the pull request for the agent to read
+        if: env.HAS_KEY == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.html_url }}
+        run: |
+          mkdir .review
+          gh pr view "$PR" --json title,body > .review/pull-request.json
+          gh pr diff "$PR" > .review/changes.diff
+      # The agent can only read. Release notes are untrusted text, so it gets no shell, network or write tools.
+      - id: agent
+        if: env.HAS_KEY == 'true'
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ github.token }}
+          allowed_bots: dependabot[bot]
+          prompt: |
+            Follow agents/dependency-reviewer.agent.md to review this Dependabot pull request.
+            Its title and description are in .review/pull-request.json and its diff is in .review/changes.diff.
+          claude_args: |
+            --permission-mode default
+            --allowedTools "Read,Grep,Glob"
+            --disallowedTools "Bash,Edit,Write,WebFetch,WebSearch"
+            --json-schema '{"type":"object","properties":{"recommendation":{"type":"string","enum":["merge","review","hold"]},"summary":{"type":"string"}},"required":["recommendation","summary"]}'
+      - name: Comment with the agent's recommendation
+        if: env.HAS_KEY == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.html_url }}
+          RESULT: ${{ steps.agent.outputs.structured_output }}
+        run: |
+          recommendation="$(jq -er .recommendation <<< "$RESULT")"
+          summary="$(jq -er .summary <<< "$RESULT")"
+          # The empty HTML comment stops "@name" from notifying anyone.
+          printf '### Dependency reviewer agent: %s\n\n%s\n' "$recommendation" "${summary//@/@<!-- -->}" > "$RUNNER_TEMP/agent.md"
+          gh pr comment "$PR" --body-file "$RUNNER_TEMP/agent.md"

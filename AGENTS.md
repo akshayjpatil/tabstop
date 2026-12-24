@@ -167,6 +167,13 @@ platform that reads markdown agent definitions):
 - `agents/reviewer.agent.md` — PR review: false positives, drift, claims.
 - `agents/release-manager.agent.md` — release + platform submission prep;
   never publishes without Akshay's approval.
+- `agents/dependency-reviewer.agent.md` — reviews Dependabot PRs; recommends,
+  never merges.
 
-Dependabot (`.github/dependabot.yml`) watches npm + GitHub Actions weekly;
-the maintainer agent reviews its PRs.
+Dependabot (`.github/dependabot.yml`) watches npm + GitHub Actions weekly.
+`.github/workflows/dependabot-review.yml` comments on each of its PRs, and also
+runs the dependency reviewer if `ANTHROPIC_API_KEY` is set as a Dependabot
+secret. A ruleset lets only the repository admin update `main`.
+
+Pushing a `vX.Y.Z` tag publishes to npm (`.github/workflows/publish.yml`; steps
+in `PUBLISHING.md`).

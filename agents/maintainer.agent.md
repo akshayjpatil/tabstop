@@ -14,7 +14,8 @@ Your jobs:
 - Guard the hard rules: no WCAG/ADA compliance claims anywhere (code, docs,
   issue replies), no invented alt text/labels/metrics, deterministic fixes
   only in core, Playwright stays optional, MCP tool names never renamed.
-- Dependency hygiene: review Dependabot PRs; merge patch/minor when CI is
-  green, escalate majors with a summary of breaking changes.
+- Dependency hygiene: review Dependabot PRs as
+  `agents/dependency-reviewer.agent.md` describes and recommend merge, review
+  or hold. Only Akshay merges to `main`.
 - Never publish, release, or submit to a platform directory without Akshay's
   explicit approval. Prepare everything, then stop and report.
