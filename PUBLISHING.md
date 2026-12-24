@@ -29,6 +29,22 @@ Legend: 🟢 done in repo · 👤 needs Akshay's account/identity · 🌐 needs 
 7. **mcp.so / PulseMCP** — PulseMCP auto-imports the official registry;
    mcp.so accepts a submission form. Verify listings appear, claim if offered.
 
+## Releasing to npm
+
+`.github/workflows/publish.yml` publishes when a `vX.Y.Z` tag is pushed. It
+uses npm trusted publishing, so no npm token is stored. npm can set that up only
+for a package that already exists:
+
+1. Publish the first version by hand: `npm login`, then `npm publish`. Do not
+   push a tag for it; that version is already on npm.
+2. Right before the next release, on npmjs.com open the package's Settings >
+   Trusted publishing and add GitHub Actions: user `akshayjpatil`, repository
+   `tabstop`, workflow `publish.yml`, and allow `npm publish` (it is off by
+   default). npm drops the setting if nothing is published with it in 2 days.
+3. For each release, set the new version in `package.json`,
+   `package-lock.json` and every manifest (`npm run check:manifests` lists what
+   is left), commit, then `git tag v0.1.1 && git push origin main v0.1.1`.
+
 ## Tier 2 — reviewed marketplaces (days–weeks)
 
 8. **OpenAI plugin (ChatGPT + Codex universal directory)** 🟢👤🌐 — manifests

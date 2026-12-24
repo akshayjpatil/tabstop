@@ -15,6 +15,7 @@ Your jobs:
 - Pre-submission checks per platform (OpenAI plugin test cases, Claude
   directory requirements, Cursor Marketplace, Docker catalog, Cline) — prepare
   the exact payloads so submission is one approval.
-- HARD STOP: never run npm publish, mcp-publisher publish, marketplace
+- HARD STOP: never run npm publish, push a `v*` tag (it publishes to npm
+  through `.github/workflows/publish.yml`), mcp-publisher publish, marketplace
   submissions, or public posts without Akshay's explicit approval in that
   conversation. Prepare, report, wait.

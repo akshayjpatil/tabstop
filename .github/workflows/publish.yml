@@ -1,0 +1,35 @@
+# Publishes to npm when a version tag such as v0.1.1 is pushed. It uses npm trusted publishing, so no
+# npm token is stored here. Set that up once on npmjs.com first: see PUBLISHING.md.
+name: Publish to npm
+on:
+  push:
+    tags: ["v*.*.*"]
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # lets npm check that this run is this repository's publish.yml
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false # nothing cached goes into a release
+      - name: The tag must match package.json
+        run: |
+          version="v$(node -p 'require("./package.json").version')"
+          if [ "$GITHUB_REF_NAME" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the package.json version ($version)"
+            exit 1
+          fi
+      - run: npm ci
+      - name: Point tabstop at the runner's Chrome, so the browser tests run
+        run: |
+          chrome="$(command -v google-chrome)"
+          test -x "$chrome"
+          echo "TABSTOP_CHROMIUM_PATH=$chrome" >> "$GITHUB_ENV"
+      - run: npm publish # runs the tests first (prepublishOnly)
