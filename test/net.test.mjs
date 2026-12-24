@@ -12,7 +12,7 @@ async function serve(handler, host = "127.0.0.1") {
   s.hits = 0; s.on("request", () => s.hits++);
   s.listen(0, host); await once(s, "listening");
   servers.push(s);
-  s.url = `http://${host}:${s.address().port}`;
+  s.url = `http://${host.includes(":") ? `[${host}]` : host}:${s.address().port}`;
   return s;
 }
 after(() => servers.forEach(s => { s.closeAllConnections(); s.close(); }));
@@ -64,7 +64,7 @@ test("a name with public and private answers only ever connects to the public on
 });
 
 test("guard applies at every redirect hop", async () => {
-  const inner = await serve((_q, r) => html(r, "secret"), "127.0.0.2");
+  const inner = await serve((_q, r) => html(r, "secret"), "::1");
   const outer = await serve((_q, r) => { r.writeHead(302, { location: inner.url + "/meta" }); r.end(); });
   await assert.rejects(createNetwork({ isAllowed: only127001 }).fetchPage(outer.url, guarded), /not a public address/);
   assert.equal(inner.hits, 0);

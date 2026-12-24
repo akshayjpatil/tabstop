@@ -677,6 +677,10 @@ function unavailable(message: string): Error {
   return Object.assign(new Error(message), { code: "BROWSER_UNAVAILABLE" });
 }
 
+/** Focus visibility is judged by comparing screenshots. Partial raster redraws only part of a tile, which under load can shift
+ *  anti-aliased pixels, such as rounded corners, and pass for a change or hide that there was none. */
+const RENDER_ARGS = ["--disable-partial-raster"];
+
 /** Audited pages are untrusted, so Chromium's own sandbox stays on unless the person running tabstop turns it off. */
 async function launchBrowser(chromium: typeof import("playwright-core").chromium, options: LaunchOptions): Promise<Browser> {
   const executablePath = process.env.TABSTOP_CHROMIUM_PATH;
@@ -684,7 +688,7 @@ async function launchBrowser(chromium: typeof import("playwright-core").chromium
   const attempts: LaunchOptions[] = [...(executablePath ? [{ executablePath }] : []), {}, { channel: "chrome" }, { channel: "msedge" }];
   let sandboxFailed = false;
   for (const attempt of attempts) {
-    try { return await chromium.launch({ headless: true, timeout: 20_000, chromiumSandbox, ...options, ...attempt }); }
+    try { return await chromium.launch({ headless: true, timeout: 20_000, chromiumSandbox, ...options, ...attempt, args: [...RENDER_ARGS, ...(options.args ?? [])] }); }
     catch (e) { sandboxFailed ||= chromiumSandbox && /sandboxing failed|no usable sandbox|without --no-sandbox/i.test(String(e)); }
   }
   if (sandboxFailed) throw unavailable("Chromium was found, but its sandbox cannot start here, which is usual for root and in containers. Run tabstop as a normal user on a system that allows the sandbox, " +
