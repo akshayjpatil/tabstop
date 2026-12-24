@@ -173,7 +173,8 @@ platform that reads markdown agent definitions):
 Dependabot (`.github/dependabot.yml`) watches npm + GitHub Actions weekly.
 `.github/workflows/dependabot-review.yml` comments on each of its PRs, and also
 runs the dependency reviewer if `ANTHROPIC_API_KEY` is set as a Dependabot
-secret. A ruleset lets only the repository admin update `main`.
+secret. Rulesets let only the repository admin update `main`, or create, move
+or delete `v*` tags.
 
 Pushing a `vX.Y.Z` tag publishes to npm (`.github/workflows/publish.yml`; steps
 in `PUBLISHING.md`).
