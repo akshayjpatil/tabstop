@@ -19,35 +19,35 @@ individual AI platforms.
 
 ## Quick start
 
-> **The `tabstop` npm package is not published yet.** Until it is, run from
-> source. Every `npx -y tabstop` command and config in this repo, including the
-> plugin and extension manifests, starts working only after publication.
-
 Needs Node `^22.22.2 || ^24.15.0 || >=26.0.0`.
 
 ```bash
-git clone https://github.com/akshayjpatil/tabstop && cd tabstop
-npm ci && npm run build
-
 # Browser mode needs a Chromium. Point at one you have...
 export TABSTOP_CHROMIUM_PATH=/path/to/chrome-or-chromium
 # ...or download Playwright's: npx playwright-core install chromium
 
-node dist/cli.js audit https://example.com                     # markdown report
-node dist/cli.js audit test/fixtures/inaccessible.html --mode browser   # demo
-node dist/cli.js audit page.html --json                        # structured JSON
-node dist/cli.js audit page.html --fix                         # safe fixes, in place
-node dist/cli.js audit https://example.com --min-score 90      # CI gate
+npx -y tabstop audit https://example.com                     # markdown report
+npx -y tabstop audit page.html --mode browser                # measure a local file
+npx -y tabstop audit page.html --json                        # structured JSON
+npx -y tabstop audit page.html --fix                         # safe fixes, in place
+npx -y tabstop audit https://example.com --min-score 90      # CI gate
 ```
 
-MCP client config from source:
+MCP client config:
 
 ```json
-{ "mcpServers": { "tabstop": { "command": "node", "args": ["/absolute/path/to/tabstop/dist/cli.js", "mcp"] } } }
+{ "mcpServers": { "tabstop": { "command": "npx", "args": ["-y", "tabstop", "mcp"] } } }
 ```
 
-After publication, `npx -y tabstop audit https://example.com` replaces the
-clone, and the config becomes `"command": "npx", "args": ["-y", "tabstop", "mcp"]`.
+To work from source instead (this also gets you the `examples/` and test
+fixtures), clone and build, then use `node dist/cli.js` in place of
+`npx -y tabstop`:
+
+```bash
+git clone https://github.com/akshayjpatil/tabstop && cd tabstop
+npm ci && npm run build
+node dist/cli.js audit test/fixtures/inaccessible.html --mode browser   # demo
+```
 
 ## Modes
 
@@ -163,9 +163,6 @@ Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`, `suggest_fixes`,
 `list_standards`.
 
 ## Install per platform
-
-These use the npm package, so they need it to be published first (until then,
-use the from-source config above).
 
 **Any MCP client (local, stdio)** — the universal snippet:
 

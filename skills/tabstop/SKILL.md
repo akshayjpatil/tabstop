@@ -49,16 +49,14 @@ The HTTP server refuses private-network addresses unless
 
 ## CLI fallback
 
-If MCP is unavailable but a shell is. The npm package is not published yet, so
-run from a clone (`npm ci && npm run build`); once published, `npx -y tabstop`
-replaces `node dist/cli.js`.
+If MCP is unavailable but a shell is:
 
 ```bash
-node dist/cli.js audit https://example.com          # markdown report
-node dist/cli.js audit page.html --mode browser      # measure a local file
-node dist/cli.js audit page.html --json             # structured JSON
-node dist/cli.js audit page.html --fix              # safe fixes in place
-node dist/cli.js audit https://example.com --min-score 90   # CI gate
+npx -y tabstop audit https://example.com          # markdown report
+npx -y tabstop audit page.html --mode browser      # measure a local file
+npx -y tabstop audit page.html --json             # structured JSON
+npx -y tabstop audit page.html --fix              # safe fixes in place
+npx -y tabstop audit https://example.com --min-score 90   # CI gate
 ```
 
 Exit codes: 0 passed, 1 gate failed, 2 usage or runtime error.

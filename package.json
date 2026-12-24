@@ -5,16 +5,53 @@
   "description": "The accessibility agent that tabs through your page. Scanners check your DOM; tabstop checks your tab order. MCP server + Agent Skill for ChatGPT, Claude, Copilot, Perplexity, Cursor, Gemini and every MCP client.",
   "type": "module",
   "license": "MIT",
-  "author": "Akshay Patil",
+  "author": {
+    "name": "Akshay Patil",
+    "url": "https://github.com/akshayjpatil"
+  },
   "homepage": "https://github.com/akshayjpatil/tabstop",
-  "repository": { "type": "git", "url": "git+https://github.com/akshayjpatil/tabstop.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/akshayjpatil/tabstop.git"
+  },
   "bugs": "https://github.com/akshayjpatil/tabstop/issues",
-  "keywords": ["accessibility", "a11y", "wcag", "mcp", "model-context-protocol", "agent-skill", "axe", "keyboard-navigation", "chatgpt", "claude", "copilot"],
-  "bin": { "tabstop": "dist/cli.js" },
+  "keywords": [
+    "accessibility",
+    "a11y",
+    "wcag",
+    "mcp",
+    "model-context-protocol",
+    "agent-skill",
+    "axe",
+    "keyboard-navigation",
+    "chatgpt",
+    "claude",
+    "copilot"
+  ],
+  "bin": {
+    "tabstop": "dist/cli.js"
+  },
   "main": "dist/engine.js",
   "types": "dist/engine.d.ts",
-  "exports": { ".": { "types": "./dist/engine.d.ts", "default": "./dist/engine.js" }, "./mcp": "./dist/mcp.js" },
-  "files": ["dist", "skills", "agents", "plugin.json", "mcp.json", ".mcp.json", "gemini-extension.json", "server.json", "README.md", "LICENSE"],
+  "exports": {
+    ".": {
+      "types": "./dist/engine.d.ts",
+      "default": "./dist/engine.js"
+    },
+    "./mcp": "./dist/mcp.js"
+  },
+  "files": [
+    "dist",
+    "skills",
+    "agents/tabstop.agent.md",
+    "plugin.json",
+    "mcp.json",
+    ".mcp.json",
+    "gemini-extension.json",
+    "server.json",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "build": "tsc && node -e \"require('node:fs').chmodSync('dist/cli.js', 0o755)\"",
     "test": "npm run build && node --test \"test/*.test.mjs\"",
@@ -24,7 +61,13 @@
     "check:manifests": "node scripts/check-manifests.mjs",
     "prepublishOnly": "npm test"
   },
-  "engines": { "node": "^22.22.2 || ^24.15.0 || >=26.0.0" },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
     "axe-core": "^4.14.1",
@@ -32,6 +75,12 @@
     "parse5": "^8.1.1",
     "zod": "^4.6.7"
   },
-  "optionalDependencies": { "playwright-core": "^1.66.1" },
-  "devDependencies": { "@types/jsdom": "^30.0.0", "@types/node": "^26.6.12", "typescript": "^7.1.2" }
+  "optionalDependencies": {
+    "playwright-core": "^1.66.1"
+  },
+  "devDependencies": {
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
 }

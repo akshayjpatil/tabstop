@@ -1,10 +1,5 @@
 # tabstop on every platform — config snippets
 
-**The `tabstop` npm package is not published yet.** Until it is, replace
-`"command": "npx", "args": ["-y", "tabstop", "mcp"]` below with
-`"command": "node", "args": ["/absolute/path/to/tabstop/dist/cli.js", "mcp"]`
-after `npm ci && npm run build` in a clone.
-
 For measured keyboard checks, give the server a Chromium
 (`"env": { "TABSTOP_CHROMIUM_PATH": "/path/to/chrome" }`, or
 `npx playwright-core install chromium`). As root or in a container, Chromium's

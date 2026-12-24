@@ -9,9 +9,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      # Requires the `tabstop` npm package, which is not published yet. Until then,
-      # clone the repo in a step, run `npm ci && npm run build` there, and call
-      # `node <clone>/dist/cli.js` instead of `npx -y tabstop`.
       - name: Audit built pages
         run: |
           export TABSTOP_CHROMIUM_PATH="$(command -v google-chrome)"
