@@ -257,9 +257,9 @@ test("HTTP: with a Host allowlist, a browser Origin outside it is refused", asyn
 });
 
 test("HTTP: Host allowlist is opt-in, and on by default for a loopback bind", async () => {
-  // fetch() cannot set Host, so use http.request.
+  // fetch() cannot set Host, so use http.request. Binding to localhost may mean ::1 only.
   const status = (port, host) => new Promise((resolve, reject) => {
-    const req = http.request({ host: "127.0.0.1", port, path: "/mcp", method: "POST", headers: { host, "content-type": "application/json", accept: "application/json, text/event-stream" } }, r => { r.resume(); resolve(r.statusCode); });
+    const req = http.request({ host: "localhost", port, path: "/mcp", method: "POST", headers: { host, "content-type": "application/json", accept: "application/json, text/event-stream" } }, r => { r.resume(); resolve(r.statusCode); });
     req.on("error", reject); req.end(JSON.stringify(init));
   });
   for (const [env, good, bad] of [
