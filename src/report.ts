@@ -1,5 +1,5 @@
 import { describeWcag } from "./standards.js";
-import type { AuditReport, PageSetup } from "./types.js";
+import type { AuditReport, PageSetup, SourceComponent } from "./types.js";
 
 // Everything that came from the audited page goes through inline() or code(), so page text
 // cannot start a heading, break the table or smuggle links and HTML into the report.
@@ -30,6 +30,19 @@ export function describeSetup({ viewport, waitFor, click = [] }: PageSetup): str
     ...(click.length ? [`after clicking ${click.map(code).join(", then ")}`] : [])].join(", ");
 }
 
+/** `CardButton` in `src/Card.tsx:12`. Give another `format` where backticks do not suit. */
+export const describeComponent = ({ name, source }: SourceComponent, format: (s: string) => string = code): string =>
+  format(name) + (source ? ` in ${format(`${source.file}:${source.line}`)}` : "");
+
+const MAX_CAUSES = 10;
+function sharedCauses({ causes, summary }: AuditReport): string[] {
+  const shared = causes.filter(c => c.count > 1);
+  if (!shared.length) return [];
+  return ["**Likely shared causes:**", "", `The ${summary.total} findings, on ${summary.elements} element(s), have ${summary.causes} likely cause(s). Start with those behind more than one finding:`, "",
+    ...shared.slice(0, MAX_CAUSES).map(c => `- ${inline(c.rule)} ×${c.count} (${c.severity}): ${c.component ? describeComponent(c.component) : "elements with the same kind of markup"}, e.g. ${c.selectors.map(code).join(", ")}`),
+    ...(shared.length > MAX_CAUSES ? [`- and ${shared.length - MAX_CAUSES} more`] : []), ""];
+}
+
 export function toMarkdown(r: AuditReport): string {
   const lines: string[] = [];
   lines.push(`# tabstop report — ${inline(r.target)}`, "",
@@ -37,8 +50,10 @@ export function toMarkdown(r: AuditReport): string {
     `(${r.summary.critical} critical, ${r.summary.serious} serious, ${r.summary.moderate} moderate, ${r.summary.minor} minor) · ` +
     `mode: ${r.mode} · ${r.timestamp}`, "");
   const repeated = r.byRule.filter(g => g.count > 1);
-  if (repeated.length) lines.push(`Repeated: ${repeated.map(g => `${inline(g.rule)} ×${g.count} (${g.severity})`).join(", ")}. ` +
-    "Repeats of one rule often share a cause, such as one component.", "");
+  const shared = sharedCauses(r);
+  if (repeated.length) lines.push(`Repeated: ${repeated.map(g => `${inline(g.rule)} ×${g.count} (${g.severity})`).join(", ")}.` +
+    (shared.length ? "" : " Repeats of one rule often share a cause, such as one component."), "");
+  lines.push(...shared);
   if (r.setup) lines.push(`Checked ${describeSetup(r.setup)}.`, "");
   if (r.notes.length) lines.push("**Limits of this run:**", "", ...r.notes.map(n => `- ${inline(n)}`), "");
   const std = r.standard;
@@ -51,6 +66,7 @@ export function toMarkdown(r: AuditReport): string {
   for (const i of r.issues) {
     lines.push(`## [${i.severity}] ${inline(i.rule)} — ${inline(i.wcag.startsWith("WCAG") ? i.wcag : "WCAG " + i.wcag)}${i.outsideStandard ? " (outside the chosen standard)" : ""}`, "",
       inline(i.message), "", `- **Element:** ${code(i.selector)}`);
+    if (i.component) lines.push(`- **Component:** ${describeComponent(i.component)}`);
     if (i.html) lines.push(`- **HTML:** ${code(i.html)}`);
     lines.push(`- **Fix:** ${inline(i.fix)}`, "");
   }
