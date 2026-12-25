@@ -33,7 +33,8 @@ test("the contents of fields are taken out of the speech, and nothing else is", 
   assert.equal(withoutTyped("Comments, edit, multi line, my dog, ate it", ["My dog, ate it all"], "Comments"), "Comments, edit, multi line, [field contents]");
   assert.equal(withoutTyped("Phone, edit, 90,210", ["90210"], "Phone"), "Phone, edit, [field contents]");
   assert.equal(withoutTyped("Mail, edit, joe at example dot com", ["joe@example.com"], "Mail"), "Mail, edit, [field contents]");
-  assert.equal(withoutTyped("Email edit s3cret", ["s3cret"], "Email"), "[field contents]", "a phrase that mixes both goes as a whole");
+  assert.equal(withoutTyped("Email edit s3cret", ["s3cret"], "Email"), "Email [field contents]", "a phrase that mixes both goes as a whole, and the name is put back");
+  assert.equal(withoutTyped("Delivery city Springfield edit text.", ["Springfield"], "Delivery city"), "Delivery city [field contents]");
   assert.equal(withoutTyped("Secret. password text. 7 • characters. selected", ["hunter2"], "Secret"), "Secret. password text. [field contents] selected");
   assert.equal(withoutTyped("Save. button", [], "Save"), "Save. button");
   assert.equal(withoutTyped("Email. entry", ["Email"], "Email"), "Email. entry");

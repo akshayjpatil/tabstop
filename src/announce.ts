@@ -70,7 +70,9 @@ export function withoutTyped(speech: string, typed: string[], name: string): str
     // A password is spoken as bullets, which still tell how long it is.
     return !!said && !squash(name).includes(said) && ((typed.length > 0 && phrase.includes("•")) || words(phrase).some(w => secret.has(w)) || whole.some(t => t.includes(said) || said.includes(t)));
   };
-  return phrases(speech).map(p => (isTyped(p) ? "[field contents]" : p)).filter((p, i, all) => p !== "[field contents]" || all[i - 1] !== p).join(" ");
+  // VoiceOver runs the name and the contents into one phrase. All of it goes, and the name, which the page gave, is put back.
+  const cut = (phrase: string) => (name && squash(phrase).includes(squash(name)) ? `${name} [field contents]` : "[field contents]");
+  return phrases(speech).map(p => (isTyped(p) ? cut(p) : p)).filter((p, i, all) => !p.endsWith("[field contents]") || all[i - 1] !== p).join(" ");
 }
 
 // ---------------------------------------------------------------- the walk
