@@ -21,14 +21,13 @@ jobs:
         run: npm run bundle:mcpb
   keyboard-diff:
     runs-on: ubuntu-latest
-    permissions: { contents: read, pull-requests: write }
     steps:
       - uses: actions/checkout@v7
       - name: Run the action on the sample change that breaks a menu
         id: sample
         uses: ./
         continue-on-error: true
-        with: { before: examples/menu/before.html, after: examples/menu/after.html, comment: true }
+        with: { before: examples/menu/before.html, after: examples/menu/after.html }
       - name: The broken menu must fail, for the right reasons
         env:
           OUTCOME: ${{ steps.sample.outcome }}
