@@ -10,6 +10,7 @@ import { fixHtml } from "./fix.js";
 import { fixJsx } from "./fix-jsx.js";
 import { decodeHtml } from "./net.js";
 import { toMarkdown } from "./report.js";
+import { auditStorybook, MAX_CONCURRENCY, storybookResult, toStorybookMarkdown } from "./storybook.js";
 import { getStandard, standardsToMarkdown, withStandard } from "./standards.js";
 import { parseViewport } from "./setup.js";
 import type { AuditOptions, PageSetup } from "./types.js";
@@ -22,6 +23,9 @@ Usage:
                                       [page options]
   tabstop diff <before> <after> [--json] [--fail-on LIST] [--label TEXT] [page options]
                                       Compare the keyboard walk of two versions of a page (needs a browser)
+  tabstop storybook <url|dir> [--json] [--include P] [--min-score N] [--concurrency N] [page options]
+                                      Audit every story of a running Storybook or a "storybook build" directory
+                                      (needs a browser, Storybook 7 or later)
   tabstop standards                   List the standards and mandates --standard accepts
   tabstop mcp [--http] [--port N]     Start the MCP server (stdio default)
   tabstop --help | --version
@@ -40,6 +44,10 @@ Options:
   --fail-on     diff only. Comma-separated kinds that fail: ${FAIL_KINDS.join(", ")}, or none.
                 Default: ${DEFAULT_FAIL_ON.join(",")}
   --label       diff only. A name for the page in the report heading
+  --include     storybook only. Audit stories whose id, title, "title/name" or file matches this glob or
+                /regex/, e.g. "Forms/*" or "src/Button.tsx". Repeat it to add more
+  --concurrency storybook only. Stories audited at once, 1 to 4. Default 1; on a busy machine more can
+                change what is measured
   --port        Port for mcp --http (default: $PORT or 8080). Only this machine can connect unless
                 TABSTOP_HOST is set, for example to 0.0.0.0
 
@@ -49,16 +57,18 @@ Page options (these need a browser, so audit then uses browser mode; diff does t
   --viewport    Window size, such as 390x844 for a phone layout. Default: 1280x800
 
 Exit codes:
-  0  passed    1  gate failed (see --min-score)    2  usage error, or the audit could not run`;
+  0  passed    1  gate failed (see --min-score)    2  usage error, or the audit could not run
+                                                    (storybook: some story could not be checked in full)`;
 
 const OPTIONS = {
   help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" },
   json: { type: "boolean" }, md: { type: "boolean" }, fix: { type: "boolean" }, mode: { type: "string" }, "min-score": { type: "string" }, standard: { type: "string" },
   "fail-on": { type: "string" }, label: { type: "string" }, http: { type: "boolean" }, port: { type: "string" },
+  include: { type: "string", multiple: true }, concurrency: { type: "string" },
   click: { type: "string", multiple: true }, "wait-for": { type: "string" }, viewport: { type: "string" },
 } as const;
 const PAGE_FLAGS = ["click", "wait-for", "viewport"];
-const COMMAND_FLAGS: Record<string, string[]> = { audit: ["json", "md", "fix", "mode", "min-score", "standard", ...PAGE_FLAGS], diff: ["json", "md", "fail-on", "label", ...PAGE_FLAGS], standards: [], mcp: ["http", "port"] };
+const COMMAND_FLAGS: Record<string, string[]> = { audit: ["json", "md", "fix", "mode", "min-score", "standard", ...PAGE_FLAGS], diff: ["json", "md", "fail-on", "label", ...PAGE_FLAGS], storybook: ["json", "md", "include", "min-score", "concurrency", ...PAGE_FLAGS], standards: [], mcp: ["http", "port"] };
 
 /** A number option within a range, or undefined when not given. */
 function numberOption(flag: string, value: string | undefined, max: number, integer: boolean): number | undefined {
@@ -112,8 +122,8 @@ async function main() {
   const { values, positionals: [cmd, ...args] } = parseArgs({ options: OPTIONS, allowPositionals: true });
   if (values.version) { console.log(VERSION); return; }
   if (values.help || (!cmd && !Object.keys(values).length)) { console.log(HELP); return; }
-  if (!cmd) throw new Error("No command given. Use audit, diff, standards or mcp; see tabstop --help.");
-  if (!Object.hasOwn(COMMAND_FLAGS, cmd)) throw new Error(`Unknown command "${cmd}". Use audit, diff, standards or mcp; see tabstop --help.`);
+  if (!cmd) throw new Error("No command given. Use audit, diff, storybook, standards or mcp; see tabstop --help.");
+  if (!Object.hasOwn(COMMAND_FLAGS, cmd)) throw new Error(`Unknown command "${cmd}". Use audit, diff, storybook, standards or mcp; see tabstop --help.`);
   const misplaced = Object.keys(values).find(f => !COMMAND_FLAGS[cmd].includes(f));
   if (misplaced) throw new Error(`--${misplaced} does not apply to tabstop ${cmd}.`);
 
@@ -146,6 +156,21 @@ async function main() {
     console.log(values.json ? JSON.stringify({ ...diff, failed }, null, 2) : toDiffMarkdown(diff, { label: values.label, failOn }));
     // An incomplete comparison is not a pass, but it is not a found regression either.
     if (failed.length) process.exitCode = failed.some(k => k !== "incomplete") ? 1 : 2;
+    return;
+  }
+
+  if (cmd === "storybook") {
+    if (args.length !== 1) throw new Error("Give one Storybook: the URL of a running one, or a `storybook build` output directory.");
+    const minScore = numberOption("min-score", values["min-score"], 100, false);
+    const concurrency = numberOption("concurrency", values.concurrency, MAX_CONCURRENCY, true);
+    if (concurrency === 0) throw new Error("--concurrency must be at least 1.");
+    if ((values.include ?? []).some(p => !p.trim())) throw new Error("--include needs a pattern.");
+    const report = await auditStorybook(args[0], { include: values.include, concurrency, setup,
+      onStory: (s, done, total) => console.error(`[${done}/${total}] ${s.title}/${s.name}: ${s.report ? `${s.report.issues.length} finding(s)${s.status === "incomplete" ? ", checked in part" : ""}` : s.error}`.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")) });
+    const { failed, incomplete } = storybookResult(report, minScore);
+    console.log(values.json ? JSON.stringify(report, null, 2) : toStorybookMarkdown(report));
+    // As for diff: what could not be checked is not a pass, but it is not a finding either.
+    if (failed || incomplete) process.exitCode = failed ? 1 : 2;
     return;
   }
 
