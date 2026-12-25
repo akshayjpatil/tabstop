@@ -145,8 +145,8 @@ on Storybook 11.
 
 `tabstop announce <url|file>` tabs through a page in a browser window and records what a
 real screen reader says at each stop, next to what the browser exposes. It flags only
-silence and names that are not spoken. It has been run with Orca on Linux and NVDA on
-Windows; treat VoiceOver on macOS as experimental.
+silence and names that are not spoken. It has been run on a test page with Orca on Linux,
+NVDA on Windows and VoiceOver on macOS.
 
 It needs Node 24 or later, a desktop, and [Guidepup](https://www.guidepup.dev) installed
 beside tabstop: `npm install tabstop @guidepup/guidepup@0.41`, then follow

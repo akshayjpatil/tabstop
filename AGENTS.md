@@ -165,7 +165,8 @@ node dist/cli.js audit https://example.com --json
    Perplexity, reviewers. Sign-in and limits are in place; client registration is
    up to the authorization server. Entra ID v2 tokens (audience is the client ID)
    are not supported yet.
-5. Screen readers: confirm `announce` with VoiceOver and JAWS-like behaviour.
+5. Screen readers: try `announce` on real pages with each reader. JAWS is not
+   supported.
 6. PR fix automation (audit → fix branch → tests → PR), hosted tier.
 7. Phase 2 platforms: Microsoft 365 Copilot (Partner Center), Poe, Grok.
 
