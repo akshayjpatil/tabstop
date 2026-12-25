@@ -1,7 +1,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -52,6 +52,9 @@ test("include: globs and regular expressions against id, title, name and files",
   for (const p of ["Button", "src/Card.tsx", "Forms/Butto", "/card/", "/BUTTON/"]) assert.ok(!includeFilter([p])(story), p);
   assert.ok(includeFilter([])(story));
   assert.ok(includeFilter(["nothing", "forms-*"])(story));
+  const start = performance.now();
+  assert.ok(!includeFilter([`${"*a".repeat(30)}x`])({ id: "a".repeat(5000), title: "t", name: "n" }));
+  assert.ok(performance.now() - start < 1000, "no glob is slow");
   assert.throws(() => includeFilter(["/(/"]), /not a valid regular expression/);
 });
 
@@ -200,8 +203,17 @@ browserTest("CLI: exit codes, JSON, progress on stderr", async () => {
   assert.equal((await cli("storybook", FIXTURE, "--include", "fx-toolbar--one", "--min-score", "10")).code, 0);
 });
 
+test("a story that reloads while it is checked is not reported as clean", async () => {
+  const copy = join(dir, "reloading");
+  await cp(FIXTURE, copy, { recursive: true });
+  await appendFile(join(copy, "iframe.html"), '<script>addEventListener("keydown", () => location.reload())</script>');
+  const [story] = (await auditStorybook(copy, { include: ["fx-button--clean"] })).stories;
+  // Which of the two depends on whether the walk or the new document notices first.
+  assert.ok(["error", "incomplete"].includes(story.status), story.status);
+});
+
 test("CLI: usage errors", async () => {
-  for (const [args, why] of [[[], /Give one Storybook/], [[FIXTURE, "--include", "nope"], /No story matches nope/], [[FIXTURE, "--concurrency", "9"], /--concurrency/],
+  for (const [args, why] of [[[], /Give one Storybook/], [[FIXTURE, "--include", "nope"], /No story matches nope/], [[FIXTURE, "--include", "fx-button--clean", "--include", "typo"], /No story matches typo/], [[FIXTURE, "--concurrency", "9"], /--concurrency/],
     [[FIXTURE, "--concurrency", "0"], /at least 1/], [[FIXTURE, "--mode", "dom"], /does not apply/]]) {
     const r = await cli("storybook", ...args);
     assert.equal(r.code, 2, String(args));

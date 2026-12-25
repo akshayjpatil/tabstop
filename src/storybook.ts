@@ -51,6 +51,19 @@ export function parseIndex(json: unknown): StoryIndex {
 
 const bare = (path: string) => path.replace(/^\.\//, "");
 
+/** `*` is any run of characters and `?` any one. Never goes back further than the last `*`, so no pattern is slow. */
+function globMatches(glob: string, text: string): boolean {
+  let g = 0, t = 0, star = -1, from = 0;
+  while (t < text.length) {
+    if (glob[g] === "*") { star = g++; from = t; }
+    else if (glob[g] === "?" || glob[g] === text[t]) { g++; t++; }
+    else if (star >= 0) { g = star + 1; t = ++from; }
+    else return false;
+  }
+  while (glob[g] === "*") g++;
+  return g === glob.length;
+}
+
 /** `--include`: a /regular expression/ or a glob (* and ?), matched against a story's id, title, "title/name" and file paths. */
 export function includeFilter(patterns: string[]): (story: Story) => boolean {
   const tests = patterns.map(pattern => {
@@ -59,7 +72,8 @@ export function includeFilter(patterns: string[]): (story: Story) => boolean {
       try { return new RegExp(regex[1], regex[2].replace(/[gy]/g, "")); }
       catch (e) { throw new Error(`--include ${pattern} is not a valid regular expression: ${(e as Error).message}`); }
     }
-    return new RegExp(`^${bare(pattern).replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*+/g, ".*").replace(/\?/g, ".")}$`, "i");
+    const glob = bare(pattern).toLowerCase();
+    return { test: (value: string) => globMatches(glob, value.toLowerCase()) };
   });
   return s => !tests.length || [s.id, s.title, `${s.title}/${s.name}`, s.importPath, s.componentPath]
     .some(value => value !== undefined && tests.some(t => t.test(bare(value))));
@@ -160,10 +174,12 @@ export function nameStoryComponents({ issues, tabOrder }: AuditReport): void {
   }
 }
 
+class Reloaded extends Error {}
+
 export async function auditStory(session: BrowserSession, base: URL, story: Story, options: { setup?: PageSetup; allowPrivateNetwork?: boolean; renderTimeoutMs?: number; timeoutMs?: number } = {}): Promise<StoryResult> {
   const { setup = {}, allowPrivateNetwork, renderTimeoutMs = RENDER_TIMEOUT, timeoutMs = STORY_TIMEOUT } = options;
   const attempt = async (): Promise<StoryResult> => {
-    let empty = false;
+    let empty = false, moved = false, watching = false;
     const report = await session.audit(storyUrl(base, story.id), { ...setup, allowPrivateNetwork, component: true }, {
       runTimeoutMs: timeoutMs, init: `(${watchStory})();`,
       async ready(page: Page) {
@@ -175,8 +191,11 @@ export async function auditStory(session: BrowserSession, base: URL, story: Stor
         // Storybook hands every key press on to its own UI. That listener would pass for the component's key handling,
         // and no control could then be reported as not working with keys.
         await page.evaluate(() => { if (window.onkeydown?.name === "bound onKeydown") window.onkeydown = null; });
+        // A new document from here on is not the story that was waited for. Copies made to press keys are not watched.
+        if (!watching) { watching = true; page.on("domcontentloaded", () => { moved = true; }); }
       },
     });
+    if (moved) throw new Reloaded("The story reloaded or left the page while it was being checked.");
     nameStoryComponents(report);
     // A walk that gave up, or a run out of time, leaves controls unchecked.
     const partial = ["capped", "stopped", "lost"].includes(report.walkEnd!) || report.mouseOnlyChecked === false;
@@ -185,7 +204,7 @@ export async function auditStory(session: BrowserSession, base: URL, story: Stor
   try {
     return await attempt().catch(e => {
       // A dev server reloads the page when it first meets a dependency. That is not the story's fault.
-      if (/Execution context was destroyed|because of a navigation/i.test(String(e))) return attempt();
+      if (e instanceof Reloaded || /Execution context was destroyed|because of a navigation/i.test(String(e))) return attempt();
       throw e;
     });
   } catch (e) { return { ...story, status: "error", error: reason(e) }; }
@@ -248,12 +267,17 @@ export interface StorybookOptions {
 export async function auditStorybook(source: string, options: StorybookOptions = {}): Promise<StorybookReport> {
   const { include = [], maxStories = Infinity, concurrency = 1, allowPrivateNetwork = true, budgetMs = Infinity, renderTimeoutMs, onStory } = options;
   const device = await checkDevice(options.setup?.device), setup: PageSetup = { ...options.setup, ...(device ? { device } : {}) };
+  // A regular expression can take for ever on a story's title, which would hold a hosted server's worker.
+  if (!allowPrivateNetwork && include.some(p => /^\/.*\/[a-z]*$/s.test(p))) throw new Error("Regular expressions are not accepted in include here. Use * and ?.");
   const wanted = includeFilter(include), deadline = Date.now() + budgetMs;
   const site = await openSite(source, allowPrivateNetwork);
   try {
     const matching = site.index.stories.filter(wanted), stories = matching.slice(0, maxStories);
+    // A renamed component must not drop out of a check unnoticed.
+    const unmatched = site.index.stories.length ? include.filter(p => !site.index.stories.some(includeFilter([p]))) : [];
+    if (unmatched.length) throw new Error(`No story matches ${unmatched.join(", ")}.`);
     // Auditing nothing must not pass.
-    if (!stories.length) throw new Error(include.length && site.index.stories.length ? `No story matches ${include.join(", ")}.` : "This Storybook has no stories to audit.");
+    if (!stories.length) throw new Error("This Storybook has no stories to audit.");
     const results: StoryResult[] = [];
     const session = await openBrowser(!allowPrivateNetwork);
     try {
@@ -292,9 +316,16 @@ const STATUS: Record<StoryStatus, string> = { audited: "checked", incomplete: "*
 
 export function toStorybookMarkdown(r: StorybookReport): string {
   const t = r.totals, unchecked = t.errors + t.notRun;
+  const nothing = r.stories.filter(s => s.empty).length;
+  // What a story's audit could not measure is said here: without it the story would read as checked in full.
+  const notes = new Map<string, string[]>();
+  for (const s of r.stories) for (const note of s.report?.notes ?? []) {
+    if (note.startsWith("Audited as a component") || note.startsWith("This is a component")) continue;
+    notes.set(note, [...(notes.get(note) ?? []), `${s.title}/${s.name}`]);
+  }
   const lines = [`# tabstop Storybook report — ${inline(r.target)}`, "",
     `**${t.stories} stories:** ${t.clean} with no findings, ${t.withFindings} with findings, ${unchecked} could not be checked${t.incomplete ? `, ${t.incomplete} checked only in part` : ""}. ` +
-    `${t.findings} finding(s) from ${t.causes} likely cause(s).`, "",
+    `${t.findings} finding(s) from ${t.causes} likely cause(s).${nothing ? ` ${nothing} rendered nothing that can be seen.` : ""}`, "",
     `Not audited: ${r.skipped.docs} docs page(s), ${r.skipped.optedOut.length} story(ies) tagged \`!test\`${r.skipped.overLimit ? `, ${r.skipped.overLimit} over the limit on stories` : ""}.`,
     "Each story was checked in a browser as a component: page title, language, `<h1>` and `<main>` were not checked.", ""];
   if (r.setup) lines.push(`Every story was checked ${describeSetup(r.setup)}.`, "");
@@ -310,7 +341,8 @@ export function toStorybookMarkdown(r: StorybookReport): string {
       `- **For example:** ${inline(e.message)}`, `- **Element:** ${code(e.selector)}`, e.html ? `- **HTML:** ${code(e.html)}` : "",
       `- **WCAG:** ${inline(e.wcag.replace(/^WCAG /, ""))}`, `- **Fix:** ${inline(e.fix)}`, "");
   });
-  if (!r.causes.length && !unchecked && !t.incomplete) lines.push("No issues found by these automated checks. Still test with a keyboard and a real screen reader.", "");
+  if (!r.causes.length && !unchecked && !t.incomplete) lines.push(`No issues found by these automated checks${notes.size ? ", but not everything could be measured: see the notes below" : ""}. Still test with a keyboard and a real screen reader.`, "");
+  if (notes.size) lines.push("## Notes", "", ...[...notes].map(([note, stories]) => `- ${inline(note)} (${stories.slice(0, EXAMPLES).map(inline).join(", ")}${stories.length > EXAMPLES ? `, and ${stories.length - EXAMPLES} more` : ""})`), "");
   lines.push("## Stories", "", "| Story | Result | Score | Findings | Tab stops |", "|---|---|---|---|---|",
     ...r.stories.map(s => `| ${inline(`${s.title}/${s.name}`)} | ${STATUS[s.status]}${s.empty ? " (rendered nothing)" : ""} | ${s.report?.score ?? "—"} | ${s.report?.issues.length ?? "—"} | ${s.report?.tabOrder.length ?? "—"} |`),
     "", "_Generated by [tabstop](https://github.com/akshayjpatil/tabstop) — scanners check your DOM; tabstop checks your tab order._");

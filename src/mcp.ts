@@ -151,7 +151,7 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess, lo
     if ((url === undefined) === (directory === undefined)) return failure(localFiles ? "Provide exactly one of url or directory." : "Provide the url of a Storybook.");
     return attempt("Storybook audit", async () => {
       const report = await run("auditStorybook", [url ?? directory!, { include, maxStories: max_stories, setup: toSetup(setup), allowPrivateNetwork: allowPrivateNetwork && (url !== undefined || localFiles),
-        budgetMs: jobTimeoutMs - 30_000 }], signal);
+        budgetMs: jobTimeoutMs - Math.min(30_000, jobTimeoutMs / 3) }], signal);
       return format === "json" ? JSON.stringify(report, null, 2) : toStorybookMarkdown(report);
     });
   });
@@ -278,18 +278,28 @@ export function createHttpServer({ allowedHosts = null, auth, limits, failures =
       if ("retryAfter" in slots) return void tooMany(res, slots.retryAfter, slots.message);
       // The places are free again once the request is over and its audits have really stopped, which is not at the same time.
       const inner = run;
-      let running = 0, over = false, released = false;
+      let running = 0, over = false, released = false, started = false;
       const release = () => { if (over && !running && !released) { released = true; slots.release(); } };
-      ended = () => { over = true; release(); };
+      ended = () => {
+        // Calls that were turned down before any audit began cost one each, however many stories they asked for.
+        if (!started) slots.refund(audits - jobs);
+        over = true; release();
+      };
       run = (async (name, args, signal) => {
         running++;
+        started = true;
         // A Storybook audit was counted for as many stories as it might check; what it did not check is given back.
         const stories = name === "auditStorybook" ? (args[1] as { maxStories: number }).maxStories : 0;
         try {
           const result = await inner(name, args, signal);
-          if (stories) slots.refund(stories - Math.max(1, (result as StorybookReport).stories.length));
+          if (stories) slots.refund(stories - Math.max(1, (result as StorybookReport).stories.filter(s => s.status !== "not-run").length));
           return result;
-        } catch (e) { if (e instanceof BusyError) slots.refund(stories || 1); else if (stories) slots.refund(stories - 1); throw e; }
+        } catch (e) {
+          // A caller who leaves, or a job that is cut short, has had the work done: only a job that never got going is given back.
+          const cut = signal?.aborted || /Gave up after|too much memory|stopped unexpectedly/.test((e as Error).message);
+          if (e instanceof BusyError) slots.refund(stories || 1); else if (stories && !cut) slots.refund(stories - 1);
+          throw e;
+        }
         finally { running--; release(); }
       }) as RunJob;
     }

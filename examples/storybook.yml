@@ -1,5 +1,5 @@
 # Reusable example: audit every Storybook story on a pull request.
-# Copy into .github/workflows/ in your own repo. Needs Storybook 7 or later.
+# Copy into .github/workflows/ in your own repo. Needs Storybook 7 or later, and tabstop 0.3.0 or later.
 name: Storybook accessibility (tabstop)
 on: [pull_request]
 permissions:

@@ -1540,9 +1540,13 @@ export async function openBrowser(guarded: boolean): Promise<BrowserSession> {
     async audit(url, opts = {}, { runTimeoutMs = RUN_TIMEOUT, ...hooks } = {}, html) {
       // The guard is part of the browser, so it cannot be turned on or off for one audit.
       checkScheme(url, guarded);
-      let browser = await starting;
-      // A page that crashed the browser must not take the audits after it along.
-      if (!browser.isConnected()) browser = await (starting = launch());
+      const seen = starting;
+      let browser = await seen;
+      // A page that crashed the browser must not take the audits after it along. One new browser for all who waited.
+      if (!browser.isConnected()) {
+        if (starting === seen) starting = launch();
+        browser = await starting;
+      }
       const setup: PageSetup = { ...pageSetup(opts), ...(opts.device ? { device: deviceName(playwright.devices, opts.device) } : {}) };
       // The browser a device normally has is dropped: Chromium renders the page whatever it is.
       const { defaultBrowserType: _, ...device } = setup.device ? playwright.devices[setup.device] : { defaultBrowserType: "chromium", viewport: VIEWPORT };
