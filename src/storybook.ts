@@ -9,6 +9,7 @@ import { causeGroups } from "./causes.js";
 import { VERSION } from "./engine.js";
 import { fetchPage } from "./net.js";
 import { code, describeComponent, describeSetup, inline } from "./report.js";
+import { checkDevice } from "./setup.js";
 import { serve } from "./static.js";
 import type { AuditReport, Cause, Issue, PageSetup } from "./types.js";
 
@@ -245,7 +246,8 @@ export interface StorybookOptions {
 
 /** `source` is the URL of a running Storybook, or a `storybook build` output directory. */
 export async function auditStorybook(source: string, options: StorybookOptions = {}): Promise<StorybookReport> {
-  const { include = [], maxStories = Infinity, concurrency = 1, setup = {}, allowPrivateNetwork = true, budgetMs = Infinity, renderTimeoutMs, onStory } = options;
+  const { include = [], maxStories = Infinity, concurrency = 1, allowPrivateNetwork = true, budgetMs = Infinity, renderTimeoutMs, onStory } = options;
+  const device = await checkDevice(options.setup?.device), setup: PageSetup = { ...options.setup, ...(device ? { device } : {}) };
   const wanted = includeFilter(include), deadline = Date.now() + budgetMs;
   const site = await openSite(source, allowPrivateNetwork);
   try {

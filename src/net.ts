@@ -77,6 +77,13 @@ export function isOwnAddress(ip: string, interfaces = networkInterfaces()): bool
   return own.check(ip, net.isIPv6(ip) ? "ipv6" : "ipv4");
 }
 
+interface Gate {
+  url: string;
+  /** Ends every connection and refuses all new ones, for good. */
+  cut(): Promise<void>;
+  close(): Promise<void>;
+}
+
 /** Builds the module's functions. Exists so tests can inject a resolver and address policy;
  *  nothing reachable from the CLI or MCP server passes any of these. */
 export function createNetwork(deps: NetworkDeps = {}) {
@@ -161,7 +168,11 @@ export function createNetwork(deps: NetworkDeps = {}) {
     }
   }
 
-  async function startGuardProxy(): Promise<{ url: string; close(): Promise<void> }> {
+  const startGuardProxy = (): Promise<Gate> => startGate({ guarded: true });
+
+  async function startGate({ guarded }: { guarded: boolean }): Promise<Gate> {
+    const guardFor = (host: string) => (guarded ? guard(host) : {});
+    let isCut = false;
     const sockets = new Set<Duplex>();
     const track = <T extends Duplex>(s: T): T => { sockets.add(s); s.on("error", () => s.destroy()); s.on("close", () => sockets.delete(s)); return s; };
     const statusFor = (e: Error) => (e instanceof BlockedError ? 403 : 502);
@@ -177,7 +188,7 @@ export function createNetwork(deps: NetworkDeps = {}) {
         if (url.protocol !== "http:") return fail(400, "Only http: requests are proxied this way.");
         const up = http.request(url, {
           method: req.method, headers: { ...endToEnd(req.headers), host: url.host },
-          ...guard(url.hostname), agent: false, timeout: timeoutMs,
+          ...guardFor(url.hostname), agent: false, timeout: timeoutMs,
         }, upRes => {
           try { res.writeHead(upRes.statusCode ?? 502, endToEnd(upRes.headers)); } catch { upRes.destroy(); return fail(502, "Bad upstream response"); }
           pipeline(upRes, res, () => {});
@@ -196,7 +207,7 @@ export function createNetwork(deps: NetworkDeps = {}) {
       try {
         if (!/^(\[[^\]]+\]|[^:@/?#\\]+):\d+$/.test(req.url ?? "")) return refuse(400);
         const { hostname, port } = new URL(`http://${req.url}`);
-        const up: Socket = track(net.connect({ host: hostname.replace(/^\[|\]$/g, ""), port: Number(port || 80), ...guard(hostname) }));
+        const up: Socket = track(net.connect({ host: hostname.replace(/^\[|\]$/g, ""), port: Number(port || 80), ...guardFor(hostname) }));
         const connectTimer = setTimeout(() => up.destroy(new Error("Connect timed out")), timeoutMs);
         let open = false;
         up.on("connect", () => {
@@ -210,15 +221,16 @@ export function createNetwork(deps: NetworkDeps = {}) {
         client.on("close", () => up.destroy());
       } catch (e) { refuse(e instanceof BlockedError ? 403 : 400); }
     });
-    server.on("connection", track);
+    server.on("connection", s => { track(s); if (isCut) s.destroy(); });
 
     await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
     return {
       url: `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`,
+      cut: async () => { isCut = true; sockets.forEach(s => s.destroy()); },
       close: () => new Promise(resolve => { server.close(() => resolve()); sockets.forEach(s => s.destroy()); }),
     };
   }
-  return { fetchPage, startGuardProxy };
+  return { fetchPage, startGuardProxy, startGate };
 }
 
 const network = createNetwork();
@@ -231,6 +243,10 @@ export function fetchPage(url: string, opts: FetchOptions = {}): Promise<{ html:
 
 /** Local HTTP/CONNECT proxy that only connects to public addresses. Chromium is pointed at it
  *  in guarded mode, because request interception does not see redirect hops. */
-export function startGuardProxy(): Promise<{ url: string; close(): Promise<void> }> {
+export function startGuardProxy(): Promise<Gate> {
   return network.startGuardProxy();
+}
+/** The same proxy, whose connections can be cut while the browser goes on. Only a guarded one refuses private addresses. */
+export function startGate(options: { guarded: boolean }): Promise<Gate> {
+  return network.startGate(options);
 }

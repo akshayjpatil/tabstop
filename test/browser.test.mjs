@@ -395,9 +395,9 @@ browserTest("guarded mode blocks redirects, embeds and scripts that point at a p
     : res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><html lang="en"><title>t</title>${pages[req.url]}`));
   const listening = await new Promise(r => { open.once("error", () => r(false)); open.listen(0, "127.0.0.2", () => r(true)); });
   if (!listening) return t.skip("127.0.0.2 is not available on this system");
-  globalThis.__guardForTest = net.createNetwork({ isAllowed: ip => ip === "127.0.0.2" }).startGuardProxy;
+  globalThis.__guardForTest = net.createNetwork({ isAllowed: ip => ip === "127.0.0.2" });
   const hooks = registerHooks({ resolve: (specifier, context, next) => specifier === "./net.js" && context.parentURL?.endsWith("browser.js?guard-test")
-    ? { url: "data:text/javascript,export const startGuardProxy = globalThis.__guardForTest", shortCircuit: true } : next(specifier, context) });
+    ? { url: "data:text/javascript,export const { startGuardProxy, startGate } = globalThis.__guardForTest", shortCircuit: true } : next(specifier, context) });
   try {
     const { auditUrlBrowser: guardedAudit } = await import("../dist/browser.js?guard-test");
     const visit = path => guardedAudit(`http://127.0.0.2:${open.address().port}${path}`, { allowPrivateNetwork: false });

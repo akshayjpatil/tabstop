@@ -25,7 +25,7 @@ export interface KeyboardDiff {
   focusLost: TabStop[];
   trapped: Issue[];
   unreachable: Issue[];
-  /** Tab reaches these, but no handler for Enter or Space was found. */
+  /** Tab reaches these, but no handler for Enter or Space was found, or the keys were pressed and did nothing (`verified`). */
   inoperable: Issue[];
   /** The state both versions were checked in, when one was asked for. */
   setup?: PageSetup;
@@ -188,8 +188,9 @@ export function diffKeyboard(before: AuditReport, after: AuditReport): KeyboardD
   const mouseOnly = newIssues(of(before, "keyboard-unreachable"), of(after, "keyboard-unreachable"), ...SAME_CONTROL);
 
   const inoperable = newIssues(of(before, "keyboard-inoperable"), of(after, "keyboard-inoperable"), ...SAME_CONTROL);
-  const wasWalked = new Set([...matchedNew.keys()].map(s => s.selector));
-  const judged = (i: Issue) => oldSawAll || wasWalked.has(i.selector);
+  const oldStop = new Map([...matchedNew].map(([now, old]) => [now.selector, old]));
+  // Pressing keys can fail to settle a control. If it did in the old version, this may be an old problem.
+  const judged = (i: Issue) => (oldSawAll || oldStop.has(i.selector)) && oldStop.get(i.selector)?.keys !== "unknown";
 
   const notes: string[] = [];
   if (GAVE_UP.includes(oldEnd) || newGaveUp) notes.push("A keyboard walk gave up before the end of the page, so this comparison is incomplete.");
@@ -257,7 +258,8 @@ export function toDiffMarkdown(diff: KeyboardDiff, options: { label?: string; fa
   list("Keyboard traps", diff.trapped);
   stops("Lost: Tab no longer reaches these", "Was stop", diff.lost);
   list("Mouse only: new controls Tab cannot reach", diff.unreachable);
-  list("No handler for Enter or Space was found on these", diff.inoperable);
+  list("Enter and Space do nothing on these, which was tried", diff.inoperable.filter(i => i.verified));
+  list("No handler for Enter or Space was found on these", diff.inoperable.filter(i => !i.verified));
   stops("No visible focus", "Stop", diff.focusLost);
   table("Reordered", ["Name", "Element", "Was stop", "Now stop"],
     diff.moved.map(m => [inline(m.name) || "—", tableCode(m.selector), String(m.from), String(m.to)]));
@@ -268,7 +270,7 @@ export function toDiffMarkdown(diff: KeyboardDiff, options: { label?: string; fa
   stops("Not checked: the walk ended early", "Was stop", diff.notChecked);
   stops("Not compared: no visible focus, but the old version's walk did not get here", "Stop", diff.notCompared.focus);
   list("Not compared: mouse only, but the old version was not checked here", diff.notCompared.unreachable);
-  list("Not compared: no handler for Enter or Space was found, but the old version's walk did not get here", diff.notCompared.inoperable);
+  list("Not compared: Enter and Space seem to do nothing, but this was not settled in the old version", diff.notCompared.inoperable);
   if (diff.notes.length) lines.push("### Limits of this run", "", ...diff.notes.map(n => `- ${inline(n)}`), "");
   lines.push("_Automated keyboard comparison by [tabstop](https://github.com/akshayjpatil/tabstop). It does not replace testing with a keyboard and a screen reader._", "");
   return lines.join("\n");

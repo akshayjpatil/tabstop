@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { diffKeyboard, type KeyboardDiff } from "./diff.js";
 import { auditSource, auditUrl } from "./engine.js";
+import { checkDevice } from "./setup.js";
 import type { AuditOptions, AuditReport } from "./types.js";
 
 /** One version of a page: an http(s) URL or local file, or its HTML source. */
@@ -23,6 +24,7 @@ async function walk(version: Version, options: CompareOptions, side: "before" | 
 export async function compareTargets(before: Version, after: Version, options: CompareOptions = {}): Promise<KeyboardDiff> {
   const of = (version: Version, side: "before" | "after") => walk(version, options, side)
     .catch(e => { throw Object.assign(new Error(`${side === "before" ? "Old" : "New"} version: ${e.message}`), { cause: e }); });
+  await checkDevice(options.device);
   // One at a time: two browsers competing for the machine make timing-sensitive pages differ by chance.
   const old = await of(before, "before");
   return diffKeyboard(old, await of(after, "after"));

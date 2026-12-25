@@ -60,7 +60,7 @@ const KINDS = {
   trapped: ["keyboard trap", d => d.trapped.map(i => `Keyboard trap at ${where(i)}`)],
   lost: ["lost", d => d.lost.map(s => `Lost: Tab no longer reaches ${where(s)}${named(s)}`)],
   unreachable: ["mouse only", d => d.unreachable.map(i => `Mouse only: Tab cannot reach ${where(i)}${named(i)}`)],
-  inoperable: ["dead to Enter and Space", d => d.inoperable.map(i => `Enter and Space do nothing on ${where(i)}${named(i)}`)],
+  inoperable: ["dead to Enter and Space", d => d.inoperable.map(i => `${i.verified ? "Enter and Space do nothing on" : "No handler for Enter or Space was found on"} ${where(i)}${named(i)}`)],
   focus: ["without visible focus", d => d.focusLost.map(s => `No visible focus on ${where(s)}${named(s)}`)],
   reordered: ["reordered", d => d.moved.map(m => `Moved from stop ${m.from} to ${m.to}: ${where(m)}${named(m)}`)],
   added: ["added", d => d.added.map(s => `Added: ${where(s)}${named(s)}`)],

@@ -26,9 +26,12 @@ export function code(s: string): string {
 export const tableCode = (s: string) => code(s.replace(/\\\|/g, "\\7c ").replace(/\|/g, "\\|"));
 
 /** The state a page was checked in, as the end of "Checked ...". */
-export function describeSetup({ viewport, waitFor, click = [] }: PageSetup): string {
-  return [...(viewport ? [`at ${viewport.width}×${viewport.height}px`] : []), ...(waitFor ? [`once ${code(waitFor)} was visible`] : []),
-    ...(click.length ? [`after clicking ${click.map(code).join(", then ")}`] : [])].join(", ");
+export function describeSetup({ device, viewport, waitFor, click = [], pressKeys }: PageSetup): string {
+  // Whatever the device's own browser is, the page was rendered by Chromium, and its findings are Chromium's.
+  const other = device && (/iPhone|iPad|iPod/i.test(device) ? "not Safari on that device" : /Safari/i.test(device) ? "not Safari" : /Firefox/i.test(device) ? "not Firefox" : "not the device itself");
+  return [...(device ? [`as ${inline(device)} emulated in Chromium (${other})`] : []), ...(viewport ? [`at ${viewport.width}×${viewport.height}px`] : []), ...(waitFor ? [`once ${code(waitFor)} was visible`] : []),
+    ...(click.length ? [`after clicking ${click.map(code).join(", then ")}`] : []),
+    ...(pressKeys ? ["trying Enter, Space and a click on custom controls"] : [])].join(", ");
 }
 
 /** `CardButton` in `src/Card.tsx:12`. Give another `format` where backticks do not suit. */

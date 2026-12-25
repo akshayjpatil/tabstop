@@ -7,7 +7,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { compareTargets } from "../dist/compare.js";
-import { parseViewport } from "../dist/setup.js";
+import { checkDevice, pageSetup as setupOf, parseViewport } from "../dist/setup.js";
 import { inside, serve } from "../dist/static.js";
 import { DEFAULT_FAIL_ON, diffFailures, FAIL_KINDS, toDiffMarkdown } from "../dist/diff.js";
 import { buildComment, commentOnPullRequest, createClient, markerFor, takeToken } from "./comment.mjs";
@@ -30,8 +30,9 @@ function failOn() {
 const lines = name => input(name).split("\n").map(s => s.trim()).filter(Boolean);
 /** The state to bring both versions of every page into before comparing them. */
 function pageSetup() {
-  const viewport = input("VIEWPORT"), waitFor = input("WAIT_FOR"), click = lines("CLICK");
-  return { ...(viewport ? { viewport: parseViewport(viewport, "viewport") } : {}), ...(waitFor ? { waitFor } : {}), ...(click.length ? { click } : {}) };
+  const viewport = input("VIEWPORT"), press = input("PRESS_KEYS").toLowerCase();
+  if (!["", "false", "true"].includes(press)) throw new Error(`press-keys takes true or false, not "${press}".`);
+  return setupOf({ device: input("DEVICE"), viewport: viewport ? parseViewport(viewport, "viewport") : undefined, waitFor: input("WAIT_FOR"), click: lines("CLICK"), pressKeys: press === "true" }) ?? {};
 }
 
 const git = (...args) => execFileSync("git", ["-C", workspace, ...args], { stdio: ["ignore", "pipe", "pipe"] }).toString().trim();
@@ -184,7 +185,7 @@ async function main() {
   if (!["false", "true", "on-failure"].includes(mode)) throw new Error(`comment takes false, true or on-failure, not "${mode}".`);
   commentMode = mode;
   const kinds = checked = failOn();
-  pageSetup(); // fail on a bad value before any work is done
+  await checkDevice(pageSetup().device); // fail on a bad value before any work is done
   const pages = lines("PAGES");
   const before = input("BEFORE"), after = input("AFTER");
   if (pages.length ? before || after : !(before && after)) throw new Error("Give either pages, or both before and after.");

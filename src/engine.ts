@@ -3,6 +3,7 @@ import axe from "axe-core";
 import { parse } from "parse5";
 import { groupCauses } from "./causes.js";
 import { fetchPage } from "./net.js";
+import { pageSetup } from "./setup.js";
 import type { AuditOptions, AuditReport, Issue, Severity, TabStop } from "./types.js";
 
 export const VERSION = "0.2.0";
@@ -704,9 +705,9 @@ async function tryBrowser(audit: (adapter: typeof import("./browser.js")) => Pro
 
 /** The report from a real browser, or null when the mode allows doing without one; `notes` then says why. */
 async function browserReport(opts: AuditOptions, notes: string[], audit: Parameters<typeof tryBrowser>[0]): Promise<AuditReport | null> {
-  const mode = opts.mode ?? "auto", needsBrowser = !!(opts.viewport || opts.waitFor || opts.click?.length);
+  const mode = opts.mode ?? "auto", needsBrowser = !!pageSetup(opts);
   if (mode === "dom") {
-    if (needsBrowser) throw new Error("Setting a viewport, waiting for an element and clicking need browser mode.");
+    if (needsBrowser) throw new Error("Emulating a device, setting a viewport, waiting for an element, clicking and pressing keys need browser mode.");
     return null;
   }
   const result = await tryBrowser(audit);

@@ -180,9 +180,9 @@ browserTest("guarded mode fetches source maps through the network guard only", a
   });
   try { await new Promise((resolve, reject) => open.once("error", reject).listen(0, "127.0.0.2", resolve)); }
   catch { return t.skip("this system has only one loopback address"); }
-  globalThis.__guardForComponents = net.createNetwork({ isAllowed: ip => ip === "127.0.0.2" }).startGuardProxy;
+  globalThis.__guardForComponents = net.createNetwork({ isAllowed: ip => ip === "127.0.0.2" });
   const hooks = registerHooks({ resolve: (specifier, context, next) => specifier === "./net.js" && context.parentURL?.endsWith("browser.js?guard-components")
-    ? { url: "data:text/javascript,export const startGuardProxy = globalThis.__guardForComponents", shortCircuit: true } : next(specifier, context) });
+    ? { url: "data:text/javascript,export const { startGuardProxy, startGate } = globalThis.__guardForComponents", shortCircuit: true } : next(specifier, context) });
   try {
     const { auditUrlBrowser: guarded } = await import("../dist/browser.js?guard-components");
     const visit = map => guarded(`http://127.0.0.2:${open.address().port}/?${map}`, { allowPrivateNetwork: false });

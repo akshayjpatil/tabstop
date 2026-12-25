@@ -12,7 +12,7 @@ import { decodeHtml } from "./net.js";
 import { toMarkdown } from "./report.js";
 import { auditStorybook, MAX_CONCURRENCY, storybookResult, toStorybookMarkdown } from "./storybook.js";
 import { getStandard, standardsToMarkdown, withStandard } from "./standards.js";
-import { parseViewport } from "./setup.js";
+import { checkDevice, pageSetup, parseViewport } from "./setup.js";
 import type { AuditOptions, PageSetup } from "./types.js";
 
 const HELP = `tabstop ${VERSION} — the accessibility agent that tabs through your page.
@@ -57,7 +57,11 @@ Options:
 Page options (these need a browser, so audit then uses browser mode; diff does the same to both versions):
   --click       Click the element this selector matches first, e.g. to open a menu. Repeat it for more clicks
   --wait-for    Wait until an element matching this selector is visible
-  --viewport    Window size, such as 390x844 for a phone layout. Default: 1280x800
+  --viewport    Window size, such as 390x844 for a phone layout. Default: 1280x800, or that of --device
+  --device      Emulate a device, such as "iPhone 15": size, pixel ratio, touch, mobile layout and user agent.
+                Chromium renders the page whatever the device, so this is not a test in Safari
+  --press-keys  Press Enter and Space on custom controls, and click them, to see if the keys work. This activates
+                the controls. What they send is blocked, but use it on test and staging pages only
 
 Exit codes:
   0  passed    1  gate failed (see --min-score)    2  usage error, or the audit could not run
@@ -69,10 +73,10 @@ const OPTIONS = {
   json: { type: "boolean" }, md: { type: "boolean" }, fix: { type: "boolean" }, mode: { type: "string" }, "min-score": { type: "string" }, standard: { type: "string" },
   "fail-on": { type: "string" }, label: { type: "string" }, http: { type: "boolean" }, port: { type: "string" },
   include: { type: "string", multiple: true }, concurrency: { type: "string" },
-  click: { type: "string", multiple: true }, "wait-for": { type: "string" }, viewport: { type: "string" },
+  click: { type: "string", multiple: true }, "wait-for": { type: "string" }, viewport: { type: "string" }, device: { type: "string" }, "press-keys": { type: "boolean" },
 } as const;
-const PAGE_FLAGS = ["click", "wait-for", "viewport"];
-const COMMAND_FLAGS: Record<string, string[]> = { audit: ["json", "md", "fix", "mode", "min-score", "standard", ...PAGE_FLAGS], diff: ["json", "md", "fail-on", "label", ...PAGE_FLAGS], announce: ["json", "md", ...PAGE_FLAGS], storybook: ["json", "md", "include", "min-score", "concurrency", ...PAGE_FLAGS], standards: [], mcp: ["http", "port"] };
+const PAGE_FLAGS = ["click", "wait-for", "viewport", "device", "press-keys"];
+const COMMAND_FLAGS: Record<string, string[]> = { audit: ["json", "md", "fix", "mode", "min-score", "standard", ...PAGE_FLAGS], diff: ["json", "md", "fail-on", "label", ...PAGE_FLAGS], announce: ["json", "md", "click", "wait-for", "viewport"], storybook: ["json", "md", "include", "min-score", "concurrency", ...PAGE_FLAGS], standards: [], mcp: ["http", "port"] };
 
 /** A number option within a range, or undefined when not given. */
 function numberOption(flag: string, value: string | undefined, max: number, integer: boolean): number | undefined {
@@ -149,8 +153,9 @@ async function main() {
   if (values.json && values.md) throw new Error("Use either --json or --md, not both.");
 
   for (const f of ["click", "wait-for"] as const) if ([values[f]].flat().some(v => v !== undefined && !v.trim())) throw new Error(`--${f} needs a selector.`);
-  const setup: PageSetup = { ...(values.viewport !== undefined ? { viewport: parseViewport(values.viewport, "--viewport") } : {}),
-    ...(values["wait-for"] ? { waitFor: values["wait-for"] } : {}), ...(values.click ? { click: values.click } : {}) };
+  await checkDevice(values.device);
+  const setup: PageSetup = pageSetup({ device: values.device, viewport: values.viewport === undefined ? undefined : parseViewport(values.viewport, "--viewport"),
+    waitFor: values["wait-for"], click: values.click, pressKeys: values["press-keys"] }) ?? {};
 
   if (cmd === "diff") {
     if (args.length !== 2) throw new Error("Give two versions of a page to compare: tabstop diff <before> <after>.");
@@ -184,7 +189,7 @@ async function main() {
   const needsBrowser = Object.keys(setup).length > 0;
   const mode = (values.mode ?? (needsBrowser ? "browser" : undefined)) as AuditOptions["mode"];
   if (mode !== undefined && !["auto", "dom", "browser"].includes(mode)) throw new Error(`--mode must be auto, dom or browser, not "${mode}".`);
-  if (needsBrowser && mode === "dom") throw new Error("--click, --wait-for and --viewport need a browser, so they do not work with --mode dom.");
+  if (needsBrowser && mode === "dom") throw new Error("--click, --wait-for, --viewport, --device and --press-keys need a browser, so they do not work with --mode dom.");
   const target = /^file:\/\//i.test(args[0]) ? fileURLToPath(args[0]) : args[0];
   const isUrl = /^https?:\/\//i.test(target);
   if (!isUrl && /^[a-z][a-z\d+.-]+:\/\//i.test(target)) throw new Error(`Only http:// and https:// URLs, or local files, can be ${cmd === "announce" ? "opened" : "audited"}.`);
