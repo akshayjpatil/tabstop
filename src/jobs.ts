@@ -9,11 +9,13 @@ import { fileURLToPath } from "node:url";
 import { compareTargets } from "./compare.js";
 import { auditSource, auditUrl } from "./engine.js";
 import { fixHtml } from "./fix.js";
+import { auditStorybook } from "./storybook.js";
 
 const jobs = {
   auditUrl,
   auditSource,
   compareTargets,
+  auditStorybook,
   fixHtml: async (html: string) => fixHtml(html),
 };
 export type JobName = keyof typeof jobs;

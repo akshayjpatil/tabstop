@@ -89,7 +89,7 @@ function installRecorder() {
   window.addEventListener("keypress", e => { if (armed && e.key === " ") e.preventDefault(); }, true);
 
   // --- What changed in the DOM, as the difference between before and after: what comes and goes meanwhile proves nothing.
-  const UNSEEN = "script,style,link,meta,base,title,noscript,template";
+  const UNSEEN = "script,style,link,meta,base,noscript,template";
   /** States that follow from focus, the pointer or its ripple, whatever the control does. */
   const PASSING = /focus|hover|ripple/i;
   let attributes = new Map<Element, Map<string, string | null>>(), texts = new Map<Node, string | null>();

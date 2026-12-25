@@ -138,7 +138,7 @@ export function createNetwork(deps: NetworkDeps = {}) {
     });
   }
 
-  async function fetchPage(url: string, opts: { allowPrivateNetwork?: boolean } = {}): Promise<{ html: string; finalUrl: string }> {
+  async function fetchPage(url: string, opts: FetchOptions = {}): Promise<{ html: string; finalUrl: string }> {
     const guarded = opts.allowPrivateNetwork === false;
     const signal = AbortSignal.timeout(timeoutMs); // one deadline for all hops and the body
     let current: URL;
@@ -156,7 +156,7 @@ export function createNetwork(deps: NetworkDeps = {}) {
         }
         if (status < 200 || status > 299) { res.destroy(); throw new Error(`Fetch failed: ${status} ${res.statusMessage ?? ""} for ${current.href}`); }
         const type = res.headers["content-type"] ?? "";
-        if (type && !/^\s*(text\/|application\/(xhtml\+)?xml)/i.test(type)) { res.destroy(); throw new Error(`Not an HTML page: ${current.href} is ${type}`); }
+        if (type && !(opts.json ? /^\s*(application|text)\/([\w.-]+\+)?json/i : /^\s*(text\/|application\/(xhtml\+)?xml)/i).test(type)) { res.destroy(); throw new Error(`Not ${opts.json ? "JSON" : "an HTML page"}: ${current.href} is ${type}`); }
         return { html: decodeHtml(await readBody(res), type), finalUrl: current.href };
       }
       throw new Error(`Too many redirects (more than ${MAX_REDIRECTS}) for ${url}`);
@@ -234,9 +234,10 @@ export function createNetwork(deps: NetworkDeps = {}) {
 }
 
 const network = createNetwork();
+interface FetchOptions { allowPrivateNetwork?: boolean; /** Expect JSON, not a page. */ json?: boolean }
 
 /** GET a URL as text, following redirects. Throws on non-2xx, oversized or blocked targets. */
-export function fetchPage(url: string, opts: { allowPrivateNetwork?: boolean } = {}): Promise<{ html: string; finalUrl: string }> {
+export function fetchPage(url: string, opts: FetchOptions = {}): Promise<{ html: string; finalUrl: string }> {
   return network.fetchPage(url, opts);
 }
 

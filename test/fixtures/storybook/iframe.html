@@ -1,0 +1,58 @@
+<!doctype html>
+<!-- Imitates what Storybook's preview does, without Storybook: the same wrappers, body classes, channel events and globals.
+     Deliberately no lang and no title: a story is a component, so neither may be reported. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  .sb-wrapper { display: none; }
+  .sb-show-errordisplay .sb-errordisplay { display: block; }
+  .icon-btn { outline: none; width: 40px; height: 40px; }
+</style>
+</head>
+<body>
+<div class="sb-preparing-story sb-wrapper"><img src="spinner.png"></div>
+<div class="sb-nopreview sb-wrapper"><h1>No Preview</h1><div role="button" tabindex="0"></div></div>
+<div class="sb-errordisplay sb-wrapper"><h1 id="error-message"></h1><code id="error-stack"></code></div>
+<div id="storybook-root"></div>
+<div id="storybook-docs" hidden></div>
+<div id="storybook-highlights-root"><div popover="manual" style="display:none"></div></div>
+<script>
+  const listeners = {};
+  const channel = { on: (type, f) => (listeners[type] ??= []).push(f), emit: (type, ...a) => (listeners[type] ?? []).forEach(f => f(...a)) };
+  window.__STORYBOOK_ADDONS_CHANNEL__ = channel;
+  const render = { phase: "preparing" };
+  window.__STORYBOOK_PREVIEW__ = { currentRender: render };
+  // Storybook hands key presses on to its own UI with a listener like this one.
+  class Preview { onKeydown() {} }
+  window.onkeydown = new Preview().onKeydown.bind(new Preview());
+
+  const root = document.getElementById("storybook-root"), id = new URLSearchParams(location.search).get("id");
+  const main = () => document.body.classList.add("sb-main-padded", "sb-show-main");
+  const show = html => { main(); root.innerHTML = html; };
+  const done = () => { render.phase = "completed"; channel.emit("storyRendered", id); render.phase = "finished"; channel.emit("storyFinished", { storyId: id, status: "success" }); };
+  const broken = (event, message) => {
+    render.phase = "errored"; channel.emit(event, { name: "Error", message });
+    document.getElementById("error-message").textContent = message;
+    document.body.classList.add("sb-show-errordisplay");
+    render.phase = "finished"; channel.emit("storyFinished", { storyId: id, status: "error" });
+  };
+  const icon = '<button type="button" class="icon-btn"><span aria-hidden="true">x</span></button>';
+  const stories = {
+    "fx-button--clean": () => { show('<h3>Actions</h3><button type="button">Save</button>'); done(); },
+    // Like a story with a play function: on screen at once, finished later.
+    "fx-button--slow": () => { show("<p>Loading</p>"); render.phase = "playing"; setTimeout(() => { root.innerHTML = '<img src="a.png" width="40" height="40">'; done(); }, 1500); },
+    "fx-button--boom": () => broken("storyThrewException", "boom on <render> | `tick`"),
+    "fx-button--play-fails": () => { show('<button type="button">Go</button>'); broken("playFunctionThrewException", "expected Stop"); },
+    "fx-button--forever": () => { render.phase = "loading"; },
+    "fx-button--inert": () => { show('<div role="button" tabindex="0" style="cursor:pointer;width:80px">Act</div>'); root.firstChild.onclick = () => { document.title = "acted"; }; done(); },
+    "fx-button--empty": () => { show(""); done(); },
+    "fx-button--old": () => { show('<button type="button">Old</button>'); render.phase = "completed"; channel.emit("storyRendered", id); },
+    "fx-toolbar--one": () => { show("<div>" + icon + "</div>"); done(); },
+    "fx-toolbar--two": () => { show("<section><p>Two</p>" + icon + icon + "</section>"); done(); },
+    "fx-card--with-icon": () => { show("<article><ul><li>" + icon + "</li></ul></article>"); done(); },
+  };
+  setTimeout(stories[id] ?? (() => { channel.emit("storyMissing", id); document.body.classList.add("sb-show-nopreview"); }), 50);
+</script>
+</body>
+</html>

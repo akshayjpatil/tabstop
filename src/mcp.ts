@@ -10,9 +10,10 @@ import { Auth, AuthError, readAuthConfig, RETRY_S } from "./auth.js";
 import { diffFailures, toDiffMarkdown } from "./diff.js";
 import { VERSION } from "./engine.js";
 import { BusyError, runInProcess, isolatedRunner, type RunJob } from "./jobs.js";
-import { clientAddress, countAudits, Limits } from "./limits.js";
+import { clientAddress, countAudits, countJobs, DEFAULT_MCP_STORIES, Limits, MAX_MCP_STORIES } from "./limits.js";
 import { describeComponent, describeSetup, toMarkdown } from "./report.js";
 import { STANDARDS, standardsToMarkdown, withStandard } from "./standards.js";
+import { toStorybookMarkdown, type StorybookReport } from "./storybook.js";
 import { pageSetup, parseViewport } from "./setup.js";
 import type { AuditReport, PageSetup } from "./types.js";
 
@@ -47,9 +48,13 @@ export interface ServerOptions {
   allowPrivateNetwork?: boolean;
   /** Where the audit work runs. Default: in this process. */
   run?: RunJob;
+  /** true = tools may read a directory of this machine, for a client that runs on it (stdio). Default false. */
+  localFiles?: boolean;
+  /** How long one job may run. */
+  jobTimeoutMs?: number;
 }
 
-export function buildServer({ allowPrivateNetwork = true, run = runInProcess }: ServerOptions = {}): McpServer {
+export function buildServer({ allowPrivateNetwork = true, run = runInProcess, localFiles = false, jobTimeoutMs = 130_000 }: ServerOptions = {}): McpServer {
   const server = new McpServer({ name: "tabstop", version: VERSION });
   const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
   const failure = (t: string) => ({ ...text(t), isError: true });
@@ -127,6 +132,27 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess }: 
     return attempt("Keyboard comparison", async () => {
       const diff = await run("compareTargets", [before_url ?? { html: before_html! }, after_url ?? { html: after_html! }, { allowPrivateNetwork, ...toSetup(setup) }], signal);
       return format === "json" ? JSON.stringify({ ...diff, failed: diffFailures(diff) }, null, 2) : toDiffMarkdown(diff);
+    });
+  });
+
+  server.registerTool("audit_storybook", {
+    title: "Audit the stories of a Storybook",
+    description: "Audit components through their Storybook stories: every story (or those `include` matches, e.g. the component you just changed) is rendered in a real browser and checked like audit_url, as a component, so page title, language, <h1> and <main> are not checked. Findings are grouped by likely shared cause across stories, so one defect in a shared component is listed once. Stories that do not render are reported, never passed. Storybook 7 or later. Needs a browser. Stories not reached in the time limit are reported as not run. " + LIMITS,
+    inputSchema: {
+      url: httpUrl.optional().describe("URL of a running Storybook, e.g. http://localhost:6006."),
+      ...(localFiles ? { directory: z.string().min(1).optional().describe("Absolute path of a `storybook build` output directory, instead of url.") } : {}),
+      include: z.array(z.string().min(1).max(200)).max(20).optional().describe('Only stories whose id, title, "title/name" or file path matches one of these globs or /regular expressions/, e.g. "Forms/*" or "src/components/Button.tsx".'),
+      max_stories: z.number().int().min(1).max(MAX_MCP_STORIES).default(DEFAULT_MCP_STORIES).describe("Audit at most this many stories. Each takes a few seconds."),
+      format, ...setupShape,
+    },
+    annotations: annotations(true),
+  }, async (args, { signal }) => {
+    const { url, directory, include, max_stories, format, ...setup } = args as SetupArgs & { url?: string; directory?: string; include?: string[]; max_stories: number; format: string };
+    if ((url === undefined) === (directory === undefined)) return failure(localFiles ? "Provide exactly one of url or directory." : "Provide the url of a Storybook.");
+    return attempt("Storybook audit", async () => {
+      const report = await run("auditStorybook", [url ?? directory!, { include, maxStories: max_stories, setup: toSetup(setup), allowPrivateNetwork: allowPrivateNetwork && (url !== undefined || localFiles),
+        budgetMs: jobTimeoutMs - 30_000 }], signal);
+      return format === "json" ? JSON.stringify(report, null, 2) : toStorybookMarkdown(report);
     });
   });
 
@@ -243,9 +269,10 @@ export function createHttpServer({ allowedHosts = null, auth, limits, failures =
     let { run = runInProcess } = options, ended = () => {};
     if (limits) {
       if (Array.isArray(body)) limits.charge(client, Math.max(0, body.length - 1));
-      const audits = countAudits(body);
-      if (audits > limits.maxAtOnce) return void rpcError(res, 400, -32600, `This batch asks for ${audits} audits. At most ${limits.maxAtOnce} are allowed at once.`);
-      const slots = limits.startAudits(client, audits);
+      const jobs = countJobs(body), audits = countAudits(body);
+      if (jobs > limits.maxAtOnce) return void rpcError(res, 400, -32600, `This batch asks for ${jobs} audits. At most ${limits.maxAtOnce} are allowed at once.`);
+      if (audits > limits.daily) return void rpcError(res, 400, -32600, `This asks for ${audits} audits, more than the ${limits.daily} allowed a day. Each story counts as one: set max_stories lower.`);
+      const slots = limits.startAudits(client, jobs, audits);
       if ("retryAfter" in slots) return void tooMany(res, slots.retryAfter, slots.message);
       // The places are free again once the request is over and its audits have really stopped, which is not at the same time.
       const inner = run;
@@ -254,14 +281,19 @@ export function createHttpServer({ allowedHosts = null, auth, limits, failures =
       ended = () => { over = true; release(); };
       run = (async (name, args, signal) => {
         running++;
-        try { return await inner(name, args, signal); }
-        catch (e) { if (e instanceof BusyError) slots.refund(); throw e; }
+        // A Storybook audit was counted for as many stories as it might check; what it did not check is given back.
+        const stories = name === "auditStorybook" ? (args[1] as { maxStories: number }).maxStories : 0;
+        try {
+          const result = await inner(name, args, signal);
+          if (stories) slots.refund(stories - Math.max(1, (result as StorybookReport).stories.length));
+          return result;
+        } catch (e) { if (e instanceof BusyError) slots.refund(stories || 1); else if (stories) slots.refund(stories - 1); throw e; }
         finally { running--; release(); }
       }) as RunJob;
     }
 
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-    const server = buildServer({ ...options, run });
+    const server = buildServer({ ...options, run, localFiles: false });
     // Closing the server closes its transport and aborts tool calls whose client has gone. A response still waiting
     // behind an earlier one on its connection gets no "close" of its own, so watch the connection too.
     const { socket } = req;
@@ -288,7 +320,7 @@ export async function startMcp(mode: "stdio" | "http", port = envInt("PORT", 808
   const jobLimits = { max: envInt("TABSTOP_MAX_CONCURRENT_AUDITS", 2, 1, 100), timeoutMs: envInt("TABSTOP_AUDIT_TIMEOUT_MS", 130_000, 1000, 600_000) };
   if (mode === "stdio") {
     // The user's own machine and pages: allow large ones more memory than a shared server would.
-    await buildServer({ run: isolatedRunner({ ...jobLimits, memoryMb: 2048 }) }).connect(new StdioServerTransport());
+    await buildServer({ run: isolatedRunner({ ...jobLimits, memoryMb: 2048 }), localFiles: true, jobTimeoutMs: jobLimits.timeoutMs }).connect(new StdioServerTransport());
     // Exiting, rather than dying of the signal, is what stops running audits.
     for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal, () => process.exit());
     return;
@@ -312,7 +344,7 @@ export async function startMcp(mode: "stdio" | "http", port = envInt("PORT", 808
   const limited = auth || !boundToLoopback || ["TABSTOP_TRUSTED_PROXY_HOPS", "TABSTOP_REQUESTS_PER_MINUTE", "TABSTOP_MAX_AUDITS_PER_CLIENT", "TABSTOP_AUDITS_PER_DAY"].some(n => process.env[n]?.trim());
   await auth?.check();
 
-  const http = createHttpServer({ allowPrivateNetwork, run, allowedHosts, auth, proxyHops, limits: limited ? new Limits({ perMinute, concurrent, daily }) : undefined });
+  const http = createHttpServer({ allowPrivateNetwork, run, jobTimeoutMs: jobLimits.timeoutMs, allowedHosts, auth, proxyHops, limits: limited ? new Limits({ perMinute, concurrent, daily }) : undefined });
   await new Promise<void>((resolve, reject) => { http.once("error", reject); http.listen(port, bind, resolve); });
   http.on("error", e => console.error(`tabstop: ${e.message}`));
   console.error(`tabstop MCP (Streamable HTTP) listening on :${(http.address() as AddressInfo).port}/mcp`);

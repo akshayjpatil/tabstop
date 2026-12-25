@@ -59,9 +59,15 @@ function groups<T extends CausedIssue>(issues: T[]): T[][] {
 
 /** Likely shared causes, worst first and then largest first. Every finding is in exactly one. */
 export function groupCauses(issues: CausedIssue[]): Cause[] {
-  return groups(issues).map((found): Cause => {
+  return causeGroups(issues).map(g => g.cause);
+}
+
+/** The same with the findings of each cause. */
+export function causeGroups<T extends CausedIssue>(issues: T[]): { cause: Cause; found: T[] }[] {
+  return groups(issues).map(found => {
     const { rule, component } = found[0], origins = [...new Set(found.flatMap(i => i.origin ?? []))];
-    return { rule, severity: SEVERITIES[Math.min(...found.map(i => SEVERITIES.indexOf(i.severity)))] as Cause["severity"], count: found.length, ...(component ? { component } : {}),
+    const cause: Cause = { rule, severity: SEVERITIES[Math.min(...found.map(i => SEVERITIES.indexOf(i.severity)))] as Cause["severity"], count: found.length, ...(component ? { component } : {}),
       selectors: [...new Set(found.map(i => i.selector))].slice(0, MAX_EXAMPLES), ...(origins.length ? { origins } : {}) };
-  }).sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || b.count - a.count);
+    return { cause, found };
+  }).sort((a, b) => SEVERITIES.indexOf(a.cause.severity) - SEVERITIES.indexOf(b.cause.severity) || b.cause.count - a.cause.count);
 }

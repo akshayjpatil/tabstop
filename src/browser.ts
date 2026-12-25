@@ -3,10 +3,11 @@ import axe from "axe-core";
 import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, Frame, LaunchOptions, Page } from "playwright-core";
 import { AXE_OPTIONS, auditHtml, axeToIssues, buildReport, COMPONENT_NOTE, explainedByContext, isPageRule, isWholePage, pageFactIssues, VAGUE_LINK, type PageFacts } from "./engine.js";
 import { ComponentTracer, readComponent } from "./components.js";
+import { describeExposed, readMarkup, type Markup } from "./exposed.js";
 import { startGate, startGuardProxy } from "./net.js";
 import { pressKeys, type Pressed, type PressTarget } from "./press-keys.js";
 import { deviceName, pageSetup } from "./setup.js";
-import type { AuditOptions, AuditReport, Issue, PageSetup, Severity, TabStop, WalkEnd } from "./types.js";
+import type { AuditOptions, AuditReport, Exposed, Issue, PageSetup, Severity, TabStop, WalkEnd } from "./types.js";
 
 const VIEWPORT = { width: 1280, height: 800 };
 const NAV_TIMEOUT = 30_000;
@@ -182,12 +183,13 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
       clean($(el).getAttribute("alt")) || clean($(el).getAttribute("title"));
   }
   /** Takes the contents of fields out of a name Chromium computed. It puts the value of any other field inside a label
-   *  into the name, as words of its own, but never the field's own value, unless aria-labelledby points back at it. */
+   *  into the name, as words of its own, and of any field aria-labelledby points at, which can be the field itself. */
   function withoutFieldValues(el: Element, name: string): string {
     if (clean(name) === simpleName(el)) return clean(name); // made of text alone, and that text may well equal a value
-    const own = $(el).id && ($(el).getAttribute("aria-labelledby") || "").split(/\s+/).includes($(el).id) ? [el] : [];
-    const inside = [el, ...($(el as HTMLInputElement).labels ?? [])].flatMap(s => [...s.querySelectorAll(TEXT_ENTRY)]).filter(f => f !== el);
-    for (const field of new Set([...own, ...inside])) {
+    const root = $(el).getRootNode() as Document | ShadowRoot;
+    const named = ($(el).getAttribute("aria-labelledby") || "").split(/\s+/).map(id => root.getElementById(id)).filter(e => !!e);
+    const inside = [el, ...($(el as HTMLInputElement).labels ?? []), ...named].flatMap(s => [...s.querySelectorAll(TEXT_ENTRY)]).filter(f => f !== el);
+    for (const field of new Set([...named.filter(e => $(e).matches(TEXT_ENTRY)), ...inside])) {
       const value = ((field as HTMLInputElement).value || "").replace(/\s+/g, " ").trim();
       const padded = ` ${name} `.replace(/\s+/g, " "), at = value ? padded.lastIndexOf(` ${value} `) : -1;
       if (at >= 0) name = padded.slice(0, at) + padded.slice(at + value.length + 1);
@@ -819,11 +821,21 @@ async function launchBrowser(chromium: typeof import("playwright-core").chromium
 /** Where given HTML is served from. The .invalid domain never exists, and requests to it are answered here. */
 const INLINE_URL = "http://tabstop.invalid/";
 
+/** Keeps everything on the way through a proxy, when there is one. Always on, because pressing keys puts one in front of single pages. */
 const GUARD_ARGS = ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--dns-prefetch-disable", "--disable-quic"];
+
+/** What a caller that knows the framework of a page adds to loading it. */
+export interface PageHooks {
+  /** A script that runs before the page's own. */
+  init?: string;
+  /** Resolves once the page has rendered what is to be checked; throws if it never will. */
+  ready?(page: Page): Promise<void>;
+}
 
 /** Loads the page. In guarded mode, assertAllowed throws once the main frame has been refused by the network guard,
  *  which can also happen after load, when a script or meta refresh sends the page to a private address. */
-async function openPage(context: BrowserContext, url: string, guarded: boolean, setup: PageSetup, html?: string): Promise<{ page: Page; assertAllowed(): void }> {
+async function openPage(context: BrowserContext, url: string, guarded: boolean, setup: PageSetup, html?: string, hooks: PageHooks = {}): Promise<{ page: Page; assertAllowed(): void }> {
+  if (hooks.init) await context.addInitScript({ content: hooks.init });
   await context.addInitScript({ content: `(${installPageHelpers})(${explainedByContext}, ${VAGUE_LINK}, ${readComponent});` });
   // The proxy enforces the address policy; this only stops schemes that would not go through it, such as file:.
   // Handlers must not throw or reject: outside a request's own promise that would take down a hosting server.
@@ -832,7 +844,7 @@ async function openPage(context: BrowserContext, url: string, guarded: boolean, 
   // Given HTML gets an origin of its own, so it can reach neither local files nor a real site's storage.
   if (html !== undefined) await context.route(`${INLINE_URL}**`, route => (route.request().url() === INLINE_URL && route.request().isNavigationRequest()
     ? route.fulfill({ contentType: "text/html; charset=utf-8", body: html }) : route.fulfill({ status: 404, body: "" })).catch(() => {}));
-  const page = await context.newPage();
+  const page = context.pages()[0] ?? await context.newPage();
   page.on("dialog", d => { d.dismiss().catch(() => {}); });
   context.on("page", popup => { if (popup !== page) popup.close().catch(() => {}); });
   let blocked: string | null = null;
@@ -855,18 +867,20 @@ async function openPage(context: BrowserContext, url: string, guarded: boolean, 
   // Slow third parties or long polling must not fail the audit: wait a little, then use what has rendered.
   await page.waitForLoadState("load", { timeout: LOAD_TIMEOUT }).catch(() => {});
   await page.waitForLoadState("networkidle", { timeout: IDLE_TIMEOUT }).catch(() => {});
-  await prepare(page, setup);
+  await prepare(page, setup, hooks.ready);
   assertAllowed();
   return { page, assertAllowed };
 }
 
 /** Brings the page into the state the caller asked for. A step that cannot be done is an error: carrying on would audit another state. */
-async function prepare(page: Page, { waitFor, click = [] }: PageSetup) {
+async function prepare(page: Page, { waitFor, click = [] }: PageSetup, ready?: PageHooks["ready"]) {
   const reason = (e: unknown, selector: string) => {
     const text = String((e as Error)?.message ?? e), many = /resolved to (\d+) elements/.exec(text);
     return many ? `${many[1]} elements match; use a selector that matches one.` : /Timeout/.test(text) ? `no matching element was ${selector === waitFor ? "visible" : "visible and clickable"} within ${SETUP_TIMEOUT / 1000} seconds.`
       : text.split("\n")[0].replace(/^[\w.]+: /, "");
   };
+  // Before the controls present are noted, or all of them would count as having come later.
+  await ready?.(page);
   if (waitFor) await page.locator(waitFor).first().waitFor({ state: "visible", timeout: SETUP_TIMEOUT })
     .catch(e => { throw new Error(`Could not wait for "${waitFor}": ${reason(e, waitFor)}`); });
   await Promise.all(page.frames().map(f => call(f, "notePresent").catch(() => {})));
@@ -907,6 +921,12 @@ async function runAxe(page: Page, frames: Frame[]): Promise<Issue[]> {
 // ---------------------------------------------------------------------------
 
 interface Stop extends TabStop { key: string }
+export interface FocusedStop extends Pick<TabStop, "selector" | "tag" | "role" | "exposed"> {
+  seen: boolean; opaque: boolean;
+  /** Null when Chromium's accessibility tree could not be read here. */
+  name: string | null;
+  typed: Markup["typed"];
+}
 
 class KeyboardWalk {
   stops: Stop[] = [];
@@ -953,7 +973,7 @@ class KeyboardWalk {
     }
   }
 
-  private async press(key: string): Promise<FocusInfo | null> {
+  async press(key: string): Promise<FocusInfo | null> {
     await withTimeout(this.page.keyboard.press(key), CALL_TIMEOUT, `Pressing ${key}`);
     const focus = await this.readFocus();
     if (focus) await call(focus.frame, "settle").catch(() => {});
@@ -969,6 +989,17 @@ class KeyboardWalk {
     await call(focus.frame, "mutedBlur", focus.id);
     await call(focus.frame, "mutedFocus", focus.id);
     return this.readFocus();
+  }
+
+  /** For tabstop announce: the control that has focus as the browser describes it, without the checks that would move focus. */
+  async describeFocus(): Promise<FocusedStop | null> {
+    const focus = await this.readFocus();
+    if (!focus) return null;
+    const { seen, opaque } = focus, basics = await call(focus.frame, "visit");
+    const identity = await withTimeout(this.accessibleIdentity(focus), CALL_TIMEOUT, "Accessibility tree").catch(() => null);
+    const markup = await withTimeout(focus.frame.evaluate(`(${readMarkup}).call(window.__tabstop.activeElement(), "")`) as Promise<Markup>, CALL_TIMEOUT, "Page script").catch(() => null);
+    return { seen, opaque, selector: (await this.prefix(focus.frame)) + focus.selector, tag: basics.tag, role: identity ? identity.role : basics.role,
+      name: identity?.name ?? null, ...(identity?.exposed ? { exposed: identity.exposed } : {}), typed: markup?.typed ?? null };
   }
 
   async prefix(frame: Frame): Promise<string> {
@@ -1001,8 +1032,8 @@ class KeyboardWalk {
     return width >= 1 && height >= 1 ? { x: left, y: top, width, height } : null;
   }
 
-  /** Role and name from Chromium's own accessibility tree; null where the main DevTools session cannot see the element. */
-  private async accessibleIdentity(focus: FocusInfo): Promise<{ role: string | null; name: string } | null> {
+  /** Role, name and what else is exposed, from Chromium's own accessibility tree; null where the main DevTools session cannot see the element. */
+  private async accessibleIdentity(focus: FocusInfo): Promise<{ role: string | null; name: string; exposed?: Exposed } | null> {
     const { result } = await this.cdp.send("Runtime.evaluate", { expression: "window.__tabstop.activeAcrossFrames()", objectGroup: "tabstop" });
     if (!result.objectId) return null;
     const check = await this.cdp.send("Runtime.callFunctionOn", { objectId: result.objectId, returnByValue: true,
@@ -1013,9 +1044,10 @@ class KeyboardWalk {
     if (!node || node.ignored) return null;
     const name = await this.cdp.send("Runtime.callFunctionOn", { objectId: result.objectId, returnByValue: true, arguments: [{ value: String(node.name?.value ?? "") }],
       functionDeclaration: "function (name) { return window.__tabstop.windowOf(this).__tabstop.withoutFieldValues(this, name) }" });
+    const markup = await this.cdp.send("Runtime.callFunctionOn", { objectId: result.objectId, returnByValue: true, arguments: [{ value: String(node.description?.value ?? "") }], functionDeclaration: String(readMarkup) });
     const role = String(node.role?.value ?? "");
     // Capitalised values are Chromium internals (e.g. DisclosureTriangle), not ARIA roles.
-    return { role: /^[a-z]+$/.test(role) && role !== "generic" && role !== "none" ? role : null, name: String(name.result.value ?? "") };
+    return { role: /^[a-z]+$/.test(role) && role !== "generic" && role !== "none" ? role : null, name: String(name.result.value ?? ""), ...(markup.exceptionDetails ? {} : { exposed: describeExposed(node, markup.result.value) }) };
   }
 
   // --- Focus visibility ---
@@ -1144,7 +1176,7 @@ class KeyboardWalk {
       "Increase the clickable area to at least 24×24px (44×44px recommended), or add spacing around it.", seen.html);
     for (const issue of this.issues.slice(earlier)) Object.assign(issue, this.tracer.note(seen.component));
     if (seen.custom) this.custom.push({ index, selector, tag: seen.tag, role: seen.role, text: seen.name, label, name, html: seen.html, ...component });
-    this.stops.push({ key: focus.key, index, selector, tag: seen.tag, role, name, tabindex: seen.tabindex, focusVisible, ...(seen.hint ? { hint: seen.hint } : {}), ...component });
+    this.stops.push({ key: focus.key, index, selector, tag: seen.tag, role, name, tabindex: seen.tabindex, focusVisible, ...(seen.hint ? { hint: seen.hint } : {}), ...(identity?.exposed ? { exposed: identity.exposed } : {}), ...component });
   }
 
   // --- Traps ---
@@ -1406,14 +1438,14 @@ async function checkKeys(walk: KeyboardWalk, options: Parameters<typeof pressKey
   walk.notes.push(...pressed.notes);
 }
 
-async function auditPage(context: BrowserContext, url: string, guarded: boolean, runTimeoutMs: number, progress: Progress, setup: PageSetup, newContext: NewContext, html?: string): Promise<AuditReport> {
-  const started = Date.now(), component = html !== undefined && !isWholePage(html);
+async function auditPage(context: BrowserContext, url: string, guarded: boolean, runTimeoutMs: number, progress: Progress, setup: PageSetup, newContext: NewContext, html?: string, asComponent = false, hooks?: PageHooks): Promise<AuditReport> {
+  const started = Date.now(), component = asComponent || (html !== undefined && !isWholePage(html));
   // A component gets a doctype, or its styles would follow the rules for pages of the 1990s.
-  const { page, assertAllowed } = await openPage(context, url, guarded, setup, component ? `<!doctype html>${html}` : html);
+  const { page, assertAllowed } = await openPage(context, url, guarded, setup, component && html !== undefined ? `<!doctype html>${html}` : html, hooks);
   const main = page.mainFrame(), frames = await sameOriginFrames(page);
   const notes: string[] = [];
   if (html !== undefined) notes.push("The HTML was loaded on its own, so stylesheets, scripts and images with relative addresses were missing.");
-  if (component) notes.push(COMPONENT_NOTE);
+  if (component) notes.push(html === undefined ? "Audited as a component: page title, language, <h1> and <main> were not checked." : COMPONENT_NOTE);
   const cdp = await context.newCDPSession(page);
   const tracer = new ComponentTracer();
   const { issues, structure } = await auditContent(page, cdp, frames, url, assertAllowed, notes, component, tracer);
@@ -1460,7 +1492,7 @@ async function auditPage(context: BrowserContext, url: string, guarded: boolean,
   // Last, because it can do without: what has no source location by then still has its component's name.
   await withTimeout(tracer.resolve(page, cdp), Math.max(0, Math.min(TRACE_BUDGET, started + runTimeoutMs - 5_000 - Date.now())), "Finding source files").catch(() => {});
   if (setup.pressKeys) await checkKeys(walk, { newContext, startGate, guarded, deadline: started + runTimeoutMs - 8_000,
-    open: async fresh => (await openPage(fresh, url, guarded, setup, component ? `<!doctype html>${html}` : html)).page });
+    open: async fresh => (await openPage(fresh, url, guarded, setup, component && html !== undefined ? `<!doctype html>${html}` : html, hooks)).page });
   const foreign = page.frames().length - frames.length;
   if (foreign > 0) notes.push(`${foreign} cross-origin or script-disabled iframe(s) were tabbed through where possible, but not checked by axe-core or for mouse-only controls.`);
   return report();
@@ -1476,28 +1508,90 @@ export async function auditHtmlBrowser(html: string, opts: AuditOptions = {}, ta
   return { ...await auditInBrowser(INLINE_URL, opts, {}, html), target };
 }
 
-async function auditInBrowser(url: string, opts: AuditOptions, { runTimeoutMs = RUN_TIMEOUT }: { runTimeoutMs?: number }, html?: string): Promise<AuditReport> {
-  const guarded = opts.allowPrivateNetwork === false;
+async function auditInBrowser(url: string, opts: AuditOptions, limits: { runTimeoutMs?: number }, html?: string): Promise<AuditReport> {
+  checkScheme(url, opts.allowPrivateNetwork === false);
+  const session = await openBrowser(opts.allowPrivateNetwork === false);
+  try { return await session.audit(url, opts, limits, html); }
+  finally { await session.close(); }
+}
+
+function checkScheme(url: string, guarded: boolean) {
   if (!(guarded ? /^https?:\/\//i : /^(https?|file):\/\//i).test(url)) throw new Error(`Only http(s) URLs${guarded ? "" : " and file: URLs"} can be audited: ${url}`);
+}
+
+/** One browser for any number of audits, each in a context of its own. */
+export interface BrowserSession {
+  audit(url: string, opts?: AuditOptions, limits?: { runTimeoutMs?: number } & PageHooks, html?: string): Promise<AuditReport>;
+  close(): Promise<void>;
+}
+
+export async function openBrowser(guarded: boolean): Promise<BrowserSession> {
   const playwright = await import("playwright-core").catch(() => null);
   if (!playwright) throw unavailable("playwright-core is not installed. Run `npm install playwright-core` to enable the browser audit.");
 
-  const setup: PageSetup = { ...pageSetup(opts), ...(opts.device ? { device: deviceName(playwright.devices, opts.device) } : {}) };
-  // The browser a device normally has is dropped: Chromium renders the page whatever it is.
-  const { defaultBrowserType: _, ...device } = setup.device ? playwright.devices[setup.device] : { defaultBrowserType: "chromium", viewport: VIEWPORT };
   // If the guard cannot start this throws, and no browser is ever launched without it.
   const guard = guarded ? await startGuardProxy() : null;
-  let browser: Browser | undefined;
+  const launch = () => launchBrowser(playwright.chromium, { args: GUARD_ARGS, ...(guard ? { proxy: { server: guard.url, bypass: "<-loopback>" } } : {}) });
+  const shut = async (browser: Browser) => { await withTimeout(browser.close(), 10_000, "Closing the browser").catch(() => {}); };
+  let starting: Promise<Browser>;
+  try { starting = Promise.resolve(await launch()); }
+  catch (e) { await guard?.close().catch(() => {}); throw e; }
+  return {
+    async audit(url, opts = {}, { runTimeoutMs = RUN_TIMEOUT, ...hooks } = {}, html) {
+      // The guard is part of the browser, so it cannot be turned on or off for one audit.
+      checkScheme(url, guarded);
+      let browser = await starting;
+      // A page that crashed the browser must not take the audits after it along.
+      if (!browser.isConnected()) browser = await (starting = launch());
+      const setup: PageSetup = { ...pageSetup(opts), ...(opts.device ? { device: deviceName(playwright.devices, opts.device) } : {}) };
+      // The browser a device normally has is dropped: Chromium renders the page whatever it is.
+      const { defaultBrowserType: _, ...device } = setup.device ? playwright.devices[setup.device] : { defaultBrowserType: "chromium", viewport: VIEWPORT };
+      const newContext: NewContext = more => browser.newContext({ ...device, ...(setup.viewport ? { viewport: setup.viewport } : {}), acceptDownloads: false, ...(guard ? { serviceWorkers: "block" as const } : {}), ...more });
+      const context = await newContext({});
+      try {
+        const progress: Progress = {};
+        const what = `Browser audit of ${url}`;
+        return await withTimeout(auditPage(context, url, guarded, runTimeoutMs, progress, setup, newContext, html, opts.component, hooks), runTimeoutMs, what)
+          .catch(e => { if (e instanceof TimedOut && e.what === what && progress.report) return progress.report(); throw e; });
+      } finally {
+        // A context that will not close is stuck in its page; only closing the browser ends that.
+        await withTimeout(context.close(), 10_000, "Closing the page").catch(() => shut(browser));
+      }
+    },
+    async close() {
+      await starting.then(shut, () => {});
+      await guard?.close().catch(() => {});
+    },
+  };
+}
+
+/** A page in a browser that assistive technology can read, for tabstop announce. */
+export interface TabbedPage {
+  browser: string; startsMidPage: boolean;
+  tab(): Promise<unknown>;
+  focused(): Promise<FocusedStop | null>;
+}
+export interface SpokenBrowser {
+  page: Page; pid: number | undefined;
+  open(url: string, setup: PageSetup): Promise<TabbedPage>;
+  close(): Promise<void>;
+}
+/** Nothing here ends the process on Ctrl+C, as Playwright would: the screen reader has to be stopped first. */
+export async function openSpokenBrowser(setup: PageSetup, headless: boolean): Promise<SpokenBrowser> {
+  const playwright = await import("playwright-core").catch(() => null);
+  if (!playwright) throw unavailable("playwright-core is not installed. Run `npm install playwright-core` to use tabstop announce.");
+  const browser = await launchBrowser(playwright.chromium, { headless, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
+    // Chromium turns its accessibility support on when it notices a screen reader, which can be too late for the first page.
+    args: ["--force-renderer-accessibility"], env: { ...process.env as Record<string, string>, ACCESSIBILITY_ENABLED: "1" } });
+  const close = () => withTimeout(browser.close(), 10_000, "Closing the browser").catch(() => {});
   try {
-    browser = await launchBrowser(playwright.chromium, guard ? { proxy: { server: guard.url, bypass: "<-loopback>" }, args: GUARD_ARGS } : setup.pressKeys ? { args: GUARD_ARGS } : {}); // pressed keys must not get out past the proxy either
-    const newContext: NewContext = more => browser!.newContext({ ...device, ...(setup.viewport ? { viewport: setup.viewport } : {}), acceptDownloads: false, ...(guard ? { serviceWorkers: "block" as const } : {}), ...more });
-    const context = await newContext({});
-    const progress: Progress = {};
-    const what = `Browser audit of ${url}`;
-    return await withTimeout(auditPage(context, url, guarded, runTimeoutMs, progress, setup, newContext, html), runTimeoutMs, what)
-      .catch(e => { if (e instanceof TimedOut && e.what === what && progress.report) return progress.report(); throw e; });
-  } finally {
-    if (browser) await withTimeout(browser.close(), 10_000, "Closing the browser").catch(() => {});
-    await guard?.close().catch(() => {});
-  }
+    const context = await browser.newContext({ viewport: setup.viewport ?? VIEWPORT, acceptDownloads: false });
+    const page = await context.newPage(), system = await browser.newBrowserCDPSession();
+    const { processInfo } = await system.send("SystemInfo.getProcessInfo");
+    return { page, pid: processInfo.find(p => p.type === "browser")?.id, close, open: async (url, setup) => {
+      await openPage(context, url, false, setup);
+      const cdp = await context.newCDPSession(page), walk = new KeyboardWalk(page, cdp, page.viewportSize() ?? VIEWPORT, new ComponentTracer());
+      return { browser: `Chromium ${browser.version()}`, startsMidPage: await call(page.mainFrame(), "startsMidPage"), tab: () => walk.press("Tab"), focused: () => walk.describeFocus() };
+    } };
+  } catch (e) { await close(); throw e; }
 }

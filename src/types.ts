@@ -39,7 +39,19 @@ export interface TabStop {
   hint?: string;
   /** Only when keys were pressed, and only custom controls: whether Enter or Space did what a click does. */
   keys?: "work" | "fail" | "unknown";
+  /** Browser mode: what the browser hands to assistive technology besides role and name. Absent when it could not be read. */
+  exposed?: Exposed;
   component?: SourceComponent;
+}
+/** Read from the browser. It is not what a screen reader says: that varies with the screen reader and its settings. */
+export interface Exposed {
+  /** Such as { expanded: false, haspopup: "menu" }. Empty when there are none. */
+  states: Record<string, string | boolean>;
+  description?: string;
+  /** Only of select lists, sliders and the like. Never what someone typed. */
+  value?: string;
+  level?: number;
+  position?: { index: number; of?: number };
 }
 /** How a browser keyboard walk ended: the whole page, held by a modal or a trap, or given up. */
 export type WalkEnd = "complete" | "modal" | "trap" | "capped" | "stopped" | "lost";
@@ -86,4 +98,6 @@ export interface AuditOptions extends PageSetup {
   mode?: "auto" | "dom" | "browser";
   /** false = refuse loopback/private/link-local addresses, including via redirects (hosted server). Default true. */
   allowPrivateNetwork?: boolean;
+  /** Browser mode, for a URL: what it shows is one component, so leave out the rules about a whole page. */
+  component?: boolean;
 }

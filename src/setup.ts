@@ -32,9 +32,9 @@ export function deviceName(devices: Record<string, unknown>, name: string): stri
   const close = names.map(n => ({ n, score: likeness(plain(n), wanted) })).filter(c => c.score >= 0.5).sort((a, b) => b.score - a.score).slice(0, 4).map(c => c.n);
   throw new Error(`No device is called "${name}". ${close.length ? `Did you mean ${close.join(", ")}?` : "Examples: iPhone 15, Pixel 7, Galaxy S24, iPad Mini."} The names are those of Playwright's device list.`);
 }
-/** Fails on an unknown device before any work is done. Without Playwright there is no list, and the audit itself says what is missing. */
-export async function checkDevice(name: string | undefined): Promise<void> {
-  if (name === undefined) return;
+/** The device's exact name. Fails on an unknown one before any work is done. Without Playwright there is no list, and the audit itself says what is missing. */
+export async function checkDevice(name: string | undefined): Promise<string | undefined> {
+  if (name === undefined) return undefined;
   const playwright = await import("playwright-core").catch(() => null);
-  if (playwright) deviceName(playwright.devices, name);
+  return playwright ? deviceName(playwright.devices, name) : name;
 }

@@ -10,6 +10,7 @@ import { fixHtml } from "./fix.js";
 import { fixJsx } from "./fix-jsx.js";
 import { decodeHtml } from "./net.js";
 import { toMarkdown } from "./report.js";
+import { auditStorybook, MAX_CONCURRENCY, storybookResult, toStorybookMarkdown } from "./storybook.js";
 import { getStandard, standardsToMarkdown, withStandard } from "./standards.js";
 import { checkDevice, pageSetup, parseViewport } from "./setup.js";
 import type { AuditOptions, PageSetup } from "./types.js";
@@ -22,6 +23,12 @@ Usage:
                                       [page options]
   tabstop diff <before> <after> [--json] [--fail-on LIST] [--label TEXT] [page options]
                                       Compare the keyboard walk of two versions of a page (needs a browser)
+  tabstop announce <url|file.html> [--json] [page options]
+                                      Record what a real screen reader says at each tab stop. Needs Guidepup and a
+                                      desktop. It takes over this computer's screen reader until it is done
+  tabstop storybook <url|dir> [--json] [--include P] [--min-score N] [--concurrency N] [page options]
+                                      Audit every story of a running Storybook or a "storybook build" directory
+                                      (needs a browser, Storybook 7 or later)
   tabstop standards                   List the standards and mandates --standard accepts
   tabstop mcp [--http] [--port N]     Start the MCP server (stdio default)
   tabstop --help | --version
@@ -40,6 +47,10 @@ Options:
   --fail-on     diff only. Comma-separated kinds that fail: ${FAIL_KINDS.join(", ")}, or none.
                 Default: ${DEFAULT_FAIL_ON.join(",")}
   --label       diff only. A name for the page in the report heading
+  --include     storybook only. Audit stories whose id, title, "title/name" or file matches this glob or
+                /regex/, e.g. "Forms/*" or "src/Button.tsx". Repeat it to add more
+  --concurrency storybook only. Stories audited at once, 1 to 4. Default 1; on a busy machine more can
+                change what is measured
   --port        Port for mcp --http (default: $PORT or 8080). Only this machine can connect unless
                 TABSTOP_HOST is set, for example to 0.0.0.0
 
@@ -53,16 +64,18 @@ Page options (these need a browser, so audit then uses browser mode; diff does t
                 the controls. What they send is blocked, but use it on test and staging pages only
 
 Exit codes:
-  0  passed    1  gate failed (see --min-score)    2  usage error, or the audit could not run`;
+  0  passed    1  gate failed (see --min-score)    2  usage error, or the audit could not run
+                                                    (storybook: some story could not be checked in full)`;
 
 const OPTIONS = {
   help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" },
   json: { type: "boolean" }, md: { type: "boolean" }, fix: { type: "boolean" }, mode: { type: "string" }, "min-score": { type: "string" }, standard: { type: "string" },
   "fail-on": { type: "string" }, label: { type: "string" }, http: { type: "boolean" }, port: { type: "string" },
+  include: { type: "string", multiple: true }, concurrency: { type: "string" },
   click: { type: "string", multiple: true }, "wait-for": { type: "string" }, viewport: { type: "string" }, device: { type: "string" }, "press-keys": { type: "boolean" },
 } as const;
 const PAGE_FLAGS = ["click", "wait-for", "viewport", "device", "press-keys"];
-const COMMAND_FLAGS: Record<string, string[]> = { audit: ["json", "md", "fix", "mode", "min-score", "standard", ...PAGE_FLAGS], diff: ["json", "md", "fail-on", "label", ...PAGE_FLAGS], standards: [], mcp: ["http", "port"] };
+const COMMAND_FLAGS: Record<string, string[]> = { audit: ["json", "md", "fix", "mode", "min-score", "standard", ...PAGE_FLAGS], diff: ["json", "md", "fail-on", "label", ...PAGE_FLAGS], announce: ["json", "md", "click", "wait-for", "viewport"], storybook: ["json", "md", "include", "min-score", "concurrency", ...PAGE_FLAGS], standards: [], mcp: ["http", "port"] };
 
 /** A number option within a range, or undefined when not given. */
 function numberOption(flag: string, value: string | undefined, max: number, integer: boolean): number | undefined {
@@ -116,8 +129,8 @@ async function main() {
   const { values, positionals: [cmd, ...args] } = parseArgs({ options: OPTIONS, allowPositionals: true });
   if (values.version) { console.log(VERSION); return; }
   if (values.help || (!cmd && !Object.keys(values).length)) { console.log(HELP); return; }
-  if (!cmd) throw new Error("No command given. Use audit, diff, standards or mcp; see tabstop --help.");
-  if (!Object.hasOwn(COMMAND_FLAGS, cmd)) throw new Error(`Unknown command "${cmd}". Use audit, diff, standards or mcp; see tabstop --help.`);
+  if (!cmd) throw new Error("No command given. Use audit, diff, announce, storybook, standards or mcp; see tabstop --help.");
+  if (!Object.hasOwn(COMMAND_FLAGS, cmd)) throw new Error(`Unknown command "${cmd}". Use audit, diff, announce, storybook, standards or mcp; see tabstop --help.`);
   const misplaced = Object.keys(values).find(f => !COMMAND_FLAGS[cmd].includes(f));
   if (misplaced) throw new Error(`--${misplaced} does not apply to tabstop ${cmd}.`);
 
@@ -154,7 +167,22 @@ async function main() {
     return;
   }
 
-  if (args.length !== 1) throw new Error(args.length ? "Give one URL or file at a time." : "Give a URL or an HTML file to audit.");
+  if (cmd === "storybook") {
+    if (args.length !== 1) throw new Error("Give one Storybook: the URL of a running one, or a `storybook build` output directory.");
+    const minScore = numberOption("min-score", values["min-score"], 100, false);
+    const concurrency = numberOption("concurrency", values.concurrency, MAX_CONCURRENCY, true);
+    if (concurrency === 0) throw new Error("--concurrency must be at least 1.");
+    if ((values.include ?? []).some(p => !p.trim())) throw new Error("--include needs a pattern.");
+    const report = await auditStorybook(args[0], { include: values.include, concurrency, setup,
+      onStory: (s, done, total) => console.error(`[${done}/${total}] ${s.title}/${s.name}: ${s.report ? `${s.report.issues.length} finding(s)${s.status === "incomplete" ? ", checked in part" : ""}` : s.error}`.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")) });
+    const { failed, incomplete } = storybookResult(report, minScore);
+    console.log(values.json ? JSON.stringify(report, null, 2) : toStorybookMarkdown(report));
+    // As for diff: what could not be checked is not a pass, but it is not a finding either.
+    if (failed || incomplete) process.exitCode = failed ? 1 : 2;
+    return;
+  }
+
+  if (args.length !== 1) throw new Error(args.length ? "Give one URL or file at a time." : `Give a URL or an HTML file to ${cmd === "announce" ? "listen to" : "audit"}.`);
   const minScore = numberOption("min-score", values["min-score"], 100, false);
   if (values.standard !== undefined) getStandard(values.standard); // fail before any file is touched
   const needsBrowser = Object.keys(setup).length > 0;
@@ -163,8 +191,22 @@ async function main() {
   if (needsBrowser && mode === "dom") throw new Error("--click, --wait-for, --viewport, --device and --press-keys need a browser, so they do not work with --mode dom.");
   const target = /^file:\/\//i.test(args[0]) ? fileURLToPath(args[0]) : args[0];
   const isUrl = /^https?:\/\//i.test(target);
-  if (!isUrl && /^[a-z][a-z\d+.-]+:\/\//i.test(target)) throw new Error("Only http:// and https:// URLs, or local files, can be audited.");
+  if (!isUrl && /^[a-z][a-z\d+.-]+:\/\//i.test(target)) throw new Error(`Only http:// and https:// URLs, or local files, can be ${cmd === "announce" ? "opened" : "audited"}.`);
   if (isUrl && values.fix) throw new Error("--fix works on local files only.");
+
+  if (cmd === "announce") {
+    if (!isUrl && SOURCE_FILE.test(target)) throw new Error(`${target} is source code, not a page, so it cannot be opened: ${RENDER_IT}.`);
+    if (!isUrl) await readTarget(target);
+    const { announce, loadScreenReader, toAnnounceMarkdown, wasInterrupted } = await import("./announce.js");
+    const reader = await loadScreenReader();
+    console.error(`tabstop: starting ${reader.name} and a browser window. A screen reader that is already running is stopped first, and started again at the end. Leave the keyboard and mouse alone until this is done. Ctrl+C stops it.`);
+    const heard = await announce(reader, isUrl ? target : pathToFileURL(resolve(target)).href, { target, ...setup }).catch(e => { if (wasInterrupted(e)) return null; throw e; });
+    if (!heard) { console.error("tabstop: stopped before the end, so there is no report."); process.exitCode = 130; return; }
+    console.log(values.json ? JSON.stringify(heard, null, 2) : toAnnounceMarkdown(heard));
+    if (heard.problems) process.exitCode = 1;
+    else if (!heard.complete) process.exitCode = 2;
+    return;
+  }
 
   if (!isUrl && SOURCE_FILE.test(target)) {
     if (!values.fix) throw new Error(`${target} is source code, not a page, so it cannot be audited: ${RENDER_IT}. Add --fix to apply safe fixes to the source.`);

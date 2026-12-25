@@ -14,6 +14,7 @@ import { diffFailures, toDiffMarkdown } from "../dist/diff.js";
 import { auditSource } from "../dist/engine.js";
 import { startGate } from "../dist/net.js";
 import { toMarkdown } from "../dist/report.js";
+import { auditStorybook } from "../dist/storybook.js";
 import { skipReason } from "./chromium.mjs";
 
 const cwd = fileURLToPath(new URL("..", import.meta.url));
@@ -208,6 +209,12 @@ browserTest("diff presses keys in both versions, matches old findings, and does 
   assert.deepEqual(diffFailures(await diff(bad, `<p>New text</p>${bad}`)), []);
   const before = await diff(custom("save", "button", 'onclick="void 1, void 0; idle()"') + "<script>const idle = () => {}</script>", bad);
   assert.deepEqual([diffFailures(before), before.notCompared.inoperable.length], [[], 1]);
+});
+
+browserTest("stories of a Storybook get their keys pressed, on a device", async () => {
+  const r = await auditStorybook(join(cwd, "test/fixtures/storybook"), { include: ["fx-button--inert"], setup: { device: "pixel 7", pressKeys: true } });
+  const [{ status, report }] = r.stories;
+  assert.deepEqual([status, report.tabOrder[0].keys, dead(report)[0]?.verified, r.setup], ["audited", "fail", true, { device: "Pixel 7", pressKeys: true }], report.notes.join("\n"));
 });
 
 browserTest("the action passes the option on", async () => {

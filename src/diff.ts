@@ -1,6 +1,7 @@
 /** Compares the keyboard walk of two versions of a page: what a keyboard user lost, gained or
  *  can no longer see. Everything here is derived from two browser-mode audit reports. */
 import { VERSION } from "./engine.js";
+import { describeStates } from "./exposed.js";
 import { code, describeComponent, describeSetup, inline, tableCode } from "./report.js";
 import type { AuditReport, Issue, PageSetup, TabStop, WalkEnd } from "./types.js";
 
@@ -19,6 +20,8 @@ export interface KeyboardDiff {
   added: TabStop[];
   moved: { name: string; selector: string; from: number; to: number }[];
   renamed: { selector: string; from: string; to: string }[];
+  /** Controls whose role or states changed, such as one that lost aria-expanded. For information: it never fails the check. */
+  restated: { index: number; name: string; selector: string; from: string; to: string }[];
   focusLost: TabStop[];
   trapped: Issue[];
   unreachable: Issue[];
@@ -144,6 +147,16 @@ const CONTROL_KEYS: ((i: Issue) => unknown[] | null)[] = [
 ];
 const SAME_CONTROL = CONTROL_KEYS.map(sameKey);
 
+/** What only one version has of a control's role and states. Null when they match, or could not be read in either version. */
+function restated([a, b]: Pair): KeyboardDiff["restated"][number] | null {
+  if (!a.exposed || !b.exposed) return null;
+  const [was, now] = [a, b].map(s => [s.role ? `role ${s.role}` : `<${s.tag}>`, ...describeStates(s.exposed!)]);
+  // Without a role on either side there is only the tag, which says nothing about what is exposed.
+  const only = (mine: string[], other: string[]) => mine.filter((s, i) => !other.includes(s) && (i > 0 || a.role || b.role)).join(", ");
+  const from = only(was, now), to = only(now, was);
+  return from || to ? { index: b.index, name: b.name, selector: b.selector, from, to } : null;
+}
+
 export function diffKeyboard(before: AuditReport, after: AuditReport): KeyboardDiff {
   const pairs = match(before.tabOrder, after.tabOrder);
   const matchedOld = new Set(pairs.map(p => p[0])), matchedNew = new Map(pairs.map(p => [p[1], p[0]]));
@@ -197,6 +210,7 @@ export function diffKeyboard(before: AuditReport, after: AuditReport): KeyboardD
     added,
     moved: movedPairs(pairs, !!(before.startsMidPage || after.startsMidPage)).map(([a, b]) => ({ name: b.name, selector: b.selector, from: a.index, to: b.index })),
     renamed: pairs.filter(([a, b]) => a.name !== b.name).map(([a, b]) => ({ selector: b.selector, from: a.name, to: b.name })),
+    restated: pairs.map(restated).filter(r => !!r).sort((a, b) => a.index - b.index),
     focusLost: unfocused.filter(s => oldSawAll || matchedNew.has(s)),
     trapped,
     unreachable: mouseOnly.filter(comparable),
@@ -251,6 +265,8 @@ export function toDiffMarkdown(diff: KeyboardDiff, options: { label?: string; fa
     diff.moved.map(m => [inline(m.name) || "—", tableCode(m.selector), String(m.from), String(m.to)]));
   stops("Added", "Stop", diff.added);
   table("Renamed", ["Element", "Was", "Now"], diff.renamed.map(r => [tableCode(r.selector), inline(r.from) || "—", inline(r.to) || "—"]));
+  table("Role or states changed, as the browser exposes them (for information)", ["Stop", "Name", "Element", "Was", "Now"],
+    diff.restated.map(r => [String(r.index), inline(r.name) || "—", tableCode(r.selector), inline(r.from) || "—", inline(r.to) || "—"]));
   stops("Not checked: the walk ended early", "Was stop", diff.notChecked);
   stops("Not compared: no visible focus, but the old version's walk did not get here", "Stop", diff.notCompared.focus);
   list("Not compared: mouse only, but the old version was not checked here", diff.notCompared.unreachable);

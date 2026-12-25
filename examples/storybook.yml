@@ -1,0 +1,26 @@
+# Reusable example: audit every Storybook story on a pull request.
+# Copy into .github/workflows/ in your own repo. Needs Storybook 7 or later.
+name: Storybook accessibility (tabstop)
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  stories:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+      - run: npx storybook build -o storybook-static
+      - name: Audit every story
+        shell: bash # sets pipefail, so that tee does not hide the exit code
+        run: |
+          export TABSTOP_CHROMIUM_PATH="$(command -v google-chrome)"
+          # Exit 1: a critical or serious finding. Exit 2: some story could not be checked.
+          npx -y tabstop storybook ./storybook-static | tee -a "$GITHUB_STEP_SUMMARY"
+          # One area only:            --include "Forms/*"   (or a source file: --include src/Button.tsx)
+          # A score gate per story:   --min-score 90
+          # A phone layout:           --viewport 390x844
+          # A static build is a production build, so React component names and source files are not known.
+          # For those, start the dev server instead and audit http://localhost:6006.

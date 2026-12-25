@@ -1,3 +1,4 @@
+import { exposedText } from "./exposed.js";
 import { describeWcag } from "./standards.js";
 import type { AuditReport, PageSetup, SourceComponent } from "./types.js";
 
@@ -77,9 +78,10 @@ export function toMarkdown(r: AuditReport): string {
   if (!r.tabOrder.length) lines.push("No focusable elements found.", "");
   else {
     const unmeasured = r.mode === "dom" ? "not measured (DOM mode)" : "not measured";
-    lines.push("| # | Element | Name | Focus visible |", "|---|---|---|---|");
-    for (const t of r.tabOrder)
-      lines.push(`| ${t.index} | ${tableCode(t.selector)} | ${inline(t.name) || "—"} | ${t.focusVisible === null ? unmeasured : t.focusVisible ? "yes" : "**NO**"} |`);
+    const exposed = r.tabOrder.map(t => (t.exposed ? exposedText(t.exposed) : "")), extra = exposed.some(e => e);
+    lines.push(`| # | Element | Name | Focus visible |${extra ? " Also exposed by the browser |" : ""}`, `|---|---|---|---|${extra ? "---|" : ""}`);
+    for (const [i, t] of r.tabOrder.entries())
+      lines.push(`| ${t.index} | ${tableCode(t.selector)} | ${inline(t.name) || "—"} | ${t.focusVisible === null ? unmeasured : t.focusVisible ? "yes" : "**NO**"} |${extra ? ` ${inline(exposed[i]) || "—"} |` : ""}`);
     lines.push("");
   }
   lines.push("## Structure", "",
