@@ -12,7 +12,7 @@ import { auditUrlBrowser } from "../dist/browser.js";
 import { countAudits, countJobs, Limits } from "../dist/limits.js";
 import { buildServer, createHttpServer } from "../dist/mcp.js";
 import { serve } from "../dist/static.js";
-import { auditStorybook, includeFilter, parseIndex, storyCauses, storybookResult, toStorybookMarkdown } from "../dist/storybook.js";
+import { auditStorybook, includeFilter, nameStoryComponents, parseIndex, storyCauses, storybookResult, toStorybookMarkdown } from "../dist/storybook.js";
 import { skipReason } from "./chromium.mjs";
 
 const cwd = fileURLToPath(new URL("..", import.meta.url));
@@ -72,6 +72,12 @@ test("causes: React's component and source are kept, and tell causes apart", () 
   const at = (file, line) => ({ name: "Icon", source: { file, line } });
   const causes = storyCauses([found("a", "A", "<button>", "x", at("Icon.jsx", 3)), found("b", "B", "<button>", "y", at("Icon.jsx", 3)), found("c", "C", "<button>", "z", at("Other.jsx", 1))]);
   assert.deepEqual(causes.map(c => [c.count, c.component.source.file]), [[2, "Icon.jsx"], [1, "Other.jsx"]]);
+});
+
+test("Storybook's own wrappers are not named as components", () => {
+  const report = { issues: [{ component: { name: "hookified", path: ["unboundStoryFn"] } }, {}], tabOrder: [{ component: { name: "Icon", path: ["hookified", "Card"] } }] };
+  nameStoryComponents(report);
+  assert.deepEqual([report.issues[0].component, report.tabOrder[0].component], [{ name: "story render function" }, { name: "Icon", path: ["Card"] }]);
 });
 
 // ---------------------------------------------------------------- the static server

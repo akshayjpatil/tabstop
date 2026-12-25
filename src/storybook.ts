@@ -147,6 +147,18 @@ export const storyUrl = (base: URL, id: string) => `${new URL("iframe.html", bas
 /** Why it failed, in one line and without terminal colours. */
 const reason = (e: unknown) => String((e as Error)?.message ?? e).replace(/\u001b\[[\d;]*m/g, "").split("\n")[0].trim().slice(0, 500);
 
+/** What Storybook's own wrappers around a story's render function are called in React. They mean nothing to a reader. */
+const WRAPPERS = new Set(["hookified", "unboundStoryFn"]);
+
+export function nameStoryComponents({ issues, tabOrder }: AuditReport): void {
+  for (const { component } of [...issues, ...tabOrder]) {
+    if (!component) continue;
+    if (WRAPPERS.has(component.name)) component.name = "story render function";
+    const path = component.path?.filter(name => !WRAPPERS.has(name));
+    if (path?.length) component.path = path; else delete component.path;
+  }
+}
+
 export async function auditStory(session: BrowserSession, base: URL, story: Story, options: { setup?: PageSetup; allowPrivateNetwork?: boolean; renderTimeoutMs?: number; timeoutMs?: number } = {}): Promise<StoryResult> {
   const { setup = {}, allowPrivateNetwork, renderTimeoutMs = RENDER_TIMEOUT, timeoutMs = STORY_TIMEOUT } = options;
   const attempt = async (): Promise<StoryResult> => {
@@ -164,6 +176,7 @@ export async function auditStory(session: BrowserSession, base: URL, story: Stor
         await page.evaluate(() => { if (window.onkeydown?.name === "bound onKeydown") window.onkeydown = null; });
       },
     });
+    nameStoryComponents(report);
     // A walk that gave up, or a run out of time, leaves controls unchecked.
     const partial = ["capped", "stopped", "lost"].includes(report.walkEnd!) || report.mouseOnlyChecked === false;
     return { ...story, status: partial ? "incomplete" : "audited", ...(empty ? { empty } : {}), report };
