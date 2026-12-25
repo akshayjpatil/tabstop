@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **React component and source file** behind each finding and tab stop (React 18 and 19, browser
+  mode; file and line on development builds).
+- **Likely shared causes:** `causes` and `summary.causes` in JSON and a section in markdown.
+  The score is unchanged.
+- **`tabstop storybook`** and the `audit_storybook` MCP tool audit every story of a Storybook.
+- **`--device`** emulates a phone or tablet from Playwright's list, rendered by Chromium.
+- **`--press-keys`** (off by default) presses Enter and Space on custom controls in copies of the
+  page that are cut off from the network. Confirmed findings are marked `verified`.
+- **`tabstop announce`** records what a real screen reader says at each tab stop. Optional; needs
+  Guidepup.
+- Browser audits report the states, description, chosen value, level and position the browser
+  exposes at each tab stop. `tabstop diff` lists controls whose role or states changed.
+- **Deterministic fixes for JSX and TSX** (`--fix` and `suggest_fixes`).
+- **Pull request comment** in the GitHub Action (`comment`, `comment-id`, `github-token`),
+  updated in place.
+- **The HTTP server can require sign-in:** OAuth access tokens from your authorization server,
+  static tokens stored as hashes, or both, with limits per client on requests and audits.
+
+### Changed
+
+- **Breaking:** the HTTP server, and so the Docker image, refuses to listen beyond this machine
+  without authentication. Configure it, or set `TABSTOP_ALLOW_UNAUTHENTICATED=1`.
+- `tabstop audit` on a `.js`, `.jsx`, `.ts` or `.tsx` file without `--fix` is now an error instead
+  of scoring source as HTML.
+
+### Fixed
+
+- A name that `aria-labelledby` takes from another field no longer includes what is typed there.
+
 ## 0.2.0 (2026-12-25)
 
 ### Added

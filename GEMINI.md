@@ -22,14 +22,16 @@ component, or PR:
 - `keyboard_walkthrough` — the tab sequence only, for a `url` or `html`.
 - `keyboard_diff` — tab through two versions of a page (`before_url` or
   `before_html`, `after_url` or `after_html`) and list what keyboard users lost.
-- `suggest_fixes` — safe deterministic fixes to HTML. Returns fixed source,
-  what changed, and what still needs a human. JSX is left untouched with a TODO.
+- `audit_storybook` — audit every story of a running Storybook (`url`).
+- `suggest_fixes` — safe deterministic fixes to HTML or JSX/TSX. Returns fixed source,
+  what changed, and what still needs a human.
 - `list_standards` — standards/mandates for the `standard` argument. Ask where
   the user's organization operates and what kind it is before picking one;
   the report is not a compliance determination or legal advice.
 
 The tools that load a page also take `click` (selectors to click first, e.g. to
-open a menu), `wait_for` and `viewport` (e.g. `390x844`). A page is otherwise
+open a menu), `wait_for`, `viewport` (e.g. `390x844`), `device` (e.g. `iPhone 15`)
+and `press_keys` (activates custom controls; test or staging pages only). A page is otherwise
 checked only as it loads.
 
 ## Modes

@@ -37,8 +37,10 @@ If the tabstop MCP server is connected, prefer its tools:
 - `keyboard_walkthrough` — the tab sequence only, for a `url` or `html`; optional `mode`.
 - `keyboard_diff` — tab through two versions of a page (`before_url` or `before_html`,
   `after_url` or `after_html`) and list what keyboard users lost. Needs a browser.
-- `suggest_fixes` — apply safe deterministic fixes to HTML. Returns fixed source
-  plus what changed and what still needs a human. JSX is left untouched with a TODO.
+- `audit_storybook` — audit every story of a running Storybook (`url`), grouped by shared
+  cause. Each story counts against a hosted server's daily quota.
+- `suggest_fixes` — apply safe deterministic fixes to HTML or JSX/TSX. Returns fixed source
+  plus what changed and what still needs a human. Components are never edited.
 
 - `list_standards` — standards and mandates you can pass as `standard` to
   `audit_url` / `audit_html` (CLI: `--standard`, `standards`). Ask where the
@@ -48,7 +50,13 @@ If the tabstop MCP server is connected, prefer its tools:
 
 The tools that load a page also take `click` (selectors to click first, e.g. to open a
 menu or dialog), `wait_for` and `viewport` (e.g. `390x844`). A page is otherwise checked
-only as it loads, so use `click` for anything that starts closed.
+only as it loads, so use `click` for anything that starts closed. `device` (e.g.
+`iPhone 15`) emulates a phone in Chromium. `press_keys` really presses Enter and Space on
+custom controls, which activates them: set it only for test or staging pages, or with the
+user's consent.
+
+Findings name the React component, and its file and line on development builds. Fix each
+entry under "Likely shared causes" once, in that component.
 
 The HTTP server refuses private-network addresses unless
 `TABSTOP_ALLOW_PRIVATE_NETWORK=1`; stdio and the CLI allow them.
@@ -65,6 +73,7 @@ npx -y tabstop audit page.html --fix              # safe fixes in place
 npx -y tabstop audit https://example.com --mode browser --min-score 90   # CI gate
 npx -y tabstop audit https://example.com --click "#menu"  # open a menu first
 npx -y tabstop diff before.html after.html                # what keyboard users lost
+npx -y tabstop storybook http://localhost:6006            # every story
 ```
 
 Exit codes: 0 passed, 1 gate failed, 2 usage or runtime error.

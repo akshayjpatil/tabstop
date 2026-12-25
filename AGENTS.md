@@ -46,16 +46,31 @@ differentiators, in priority order:
 - `src/fix.ts` — deterministic fix mode only: lang copied from what
   the page already declares (never a default), image TODO flags (still
   reported until described), labels from placeholder text only (never `name`),
-  positive-tabindex cleanup, `rel=noopener`. JSX source is left untouched with a
-  TODO. **Never invent alt text or content.** No LLM key required in the core.
+  positive-tabindex cleanup, `rel=noopener`. **Never invent alt text or content.**
+  No LLM key required in the core.
+- `src/fix-jsx.ts` — the same fixes for JSX/TSX, spliced into the source. Only
+  intrinsic elements; anything decided at run time or elsewhere gets a TODO.
+- `src/components.ts`, `src/causes.ts` — the React component and source line
+  behind a finding, and grouping of findings by likely shared cause.
+- `src/storybook.ts`, `src/static.ts` — audits of every story of a Storybook, and
+  the static server for a built one. A story that was not fully checked is never a pass.
+- `src/press-keys.ts` — opt-in pressing of Enter and Space in throwaway copies of
+  the page. The copies must not be able to send anything (`startGate` in `src/net.ts`).
+- `src/exposed.ts`, `src/announce.ts` — what the browser exposes at a tab stop, and
+  `tabstop announce` with a real screen reader through Guidepup (optional peer
+  dependency). `announce` takes over the machine's screen reader: never make it an MCP tool.
 - `src/diff.ts`, `src/compare.ts` — before-and-after comparison of two browser
   keyboard walks. `action.yml` + `scripts/action.mjs` run it on pull requests.
 - `src/mcp.ts` — MCP server, stdio + stateless Streamable HTTP (`$PORT/mcp`,
   `/health`). Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`,
-  `keyboard_diff`, `suggest_fixes`, `list_standards`. HTTP has no authentication, so it
-  binds to loopback unless `TABSTOP_HOST` is set (the Dockerfile sets it). `compose.yaml` is
-  the hardened way to run it, and CI starts it.
-- `src/setup.ts` — page state options (`viewport`, `waitFor`, `click`; `PageSetup` in
+  `keyboard_diff`, `audit_storybook`, `suggest_fixes`, `list_standards`. HTTP binds to
+  loopback unless `TABSTOP_HOST` is set (the Dockerfile sets it), and then refuses to start
+  without authentication or `TABSTOP_ALLOW_UNAUTHENTICATED=1`. `compose.yaml` is the
+  hardened way to run it, and CI starts it.
+- `src/auth.ts` — who may use the HTTP server: OAuth resource server (never an
+  authorization server) and hashed static tokens. Fails closed; never log a token.
+- `src/limits.ts` — per-client request, concurrency and daily limits, in memory.
+- `src/setup.ts` — page state options (`viewport`, `device`, `waitFor`, `click`, `pressKeys`; `PageSetup` in
   `src/types.ts`), shared by the CLI, MCP tools and Action. They need a browser: never
   fall back to DOM mode when one is set.
 - `src/standards.ts` — standards and mandates, and which criteria each
@@ -66,7 +81,7 @@ differentiators, in priority order:
 - `src/jobs.ts` — runs the MCP server's audits (stdio and HTTP) in time- and memory-limited child
   processes that are fully cleaned up.
 - `src/cli.ts` — `tabstop audit <url|file> [--mode auto|dom|browser] [--json]
-  [--fix] [--min-score N] [--click S] [--wait-for S] [--viewport WxH]`, `tabstop diff <before> <after>`, `tabstop mcp [--http]`. URLs default to `auto`, local
+  [--fix] [--min-score N] [--click S] [--wait-for S] [--viewport WxH]`, `tabstop diff <before> <after>`, `tabstop storybook <url|dir>`, `tabstop announce <url|file>`, `tabstop mcp [--http]`. URLs default to `auto`, local
   files to `dom`. Exit 0 pass, 1 gate failed, 2 usage/error.
 - `src/net.ts` — network guard: the HTTP server refuses private-network
   addresses unless `TABSTOP_ALLOW_PRIVATE_NETWORK=1`; stdio and CLI allow them.
@@ -147,10 +162,10 @@ node dist/cli.js audit https://example.com --json
 3. Reviewed listings: OpenAI plugin directory, Claude directory, Cursor
    Marketplace, GitHub MCP Registry, Docker MCP Catalog, Cline.
 4. Public HTTPS remote MCP host (Dockerfile ready) — unlocks ChatGPT,
-   Perplexity, reviewers. Add SSRF controls + OAuth dynamic client registration
-   (Perplexity requires it).
-5. Browser-mode hardening: screen-reader announcement simulation. Modal focus
-   escape (2.4.3) is already checked.
+   Perplexity, reviewers. Sign-in and limits are in place; client registration is
+   up to the authorization server. Entra ID v2 tokens (audience is the client ID)
+   are not supported yet.
+5. Screen readers: confirm `announce` with VoiceOver and JAWS-like behaviour.
 6. PR fix automation (audit → fix branch → tests → PR), hosted tier.
 7. Phase 2 platforms: Microsoft 365 Copilot (Partner Center), Poe, Grok.
 

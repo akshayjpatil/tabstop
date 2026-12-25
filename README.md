@@ -32,6 +32,8 @@ npx -y tabstop audit page.html --json                        # structured JSON
 npx -y tabstop audit page.html --fix                         # safe fixes, in place
 npx -y tabstop audit https://example.com --mode browser --min-score 90   # CI gate
 npx -y tabstop audit https://example.com --click "#menu"     # open a menu first, then check
+npx -y tabstop audit https://example.com --device "iPhone 15"  # a phone layout
+npx -y tabstop storybook http://localhost:6006               # every story of a Storybook
 ```
 
 MCP client config:
@@ -70,8 +72,9 @@ is loaded on its own, without its relative stylesheets and scripts.
 starts. It warns on stderr, but the gate still runs on the smaller set of checks.
 With `--mode browser` the run exits `2` instead.
 
-Tab order, names and roles come from Chromium. tabstop does not run a screen reader, so
-it cannot tell you what NVDA, JAWS or VoiceOver announce.
+Tab order, names, roles and states come from Chromium. `tabstop audit` does not run a
+screen reader: it shows what the browser hands to one, not what is said. See
+[`tabstop announce`](#hear-a-real-screen-reader-optional) for that.
 
 Each report has a Notes section saying what was not measured. Check the report's
 mode before reading anything into a missing finding.
@@ -87,17 +90,80 @@ npx -y tabstop audit https://example.com --wait-for ".results"              # co
 ```
 
 `--click` can be repeated and clicks in the order given; each selector must match
-one element. `--viewport` changes the window size only: it does not imitate touch, pixel
-density or a mobile browser. These options need a browser, and `tabstop diff` applies them to both
-versions. If a step cannot be done, the run stops with exit code `2`.
+one element. `--viewport` changes the window size only. These options need a browser, and
+`tabstop diff` applies them to both versions. If a step cannot be done, the run stops with
+exit code `2`.
+
+`--device "iPhone 15"` uses the device's size, pixel ratio, touch, mobile layout and user
+agent, with names from Playwright's device list. Chromium renders the page, so this is not
+a test in Safari. Add `--viewport` to change only the size.
+
+### Check that Enter and Space really work
+
+`--press-keys` presses Enter and Space on custom controls such as `<div role="button">`.
+If neither works, it clicks the control to compare. **This activates the controls, so use
+it on test or staging pages.** Each try runs in a throwaway copy of the page whose
+connections are cut first, so requests, forms and navigations it starts are stopped.
+Loading the copies repeats the page's GET requests. At most 20 controls are tried, effects
+slower than half a second are missed, and the report says which controls could not be
+settled.
+
+Both options also work with `tabstop diff`, `tabstop storybook`, the MCP tools (`device`,
+`press_keys`) and the GitHub Action (`device`, `press-keys`).
+
+## Find the component, not just the element
+
+In browser mode tabstop names the React component behind each finding and, on a
+development build, its source file and line, such as `CardButton` in `src/Card.tsx:12`.
+It then groups findings that likely share a cause, so many findings can turn out to be a
+few things to fix. Without React, repeated markup such as list items and cards is grouped
+instead. Production builds of React shorten component names, so check a development build
+for these details.
+
+## Storybook
+
+`tabstop storybook <url | build directory>` tabs through every story of a running
+Storybook or a `storybook build` output (Storybook 7 or later; needs a browser).
+
+```bash
+npx -y tabstop storybook http://localhost:6006
+npx -y tabstop storybook ./storybook-static --include "Forms/*"
+```
+
+Stories are checked as components, so page title, language, `<h1>` and `<main>` are not
+checked. Findings are grouped by likely shared cause across stories. Docs pages and
+stories tagged `!test` are skipped. A story that does not render is reported as "could not
+check", never as a pass. Options: `--include`, `--min-score`, `--json`, `--concurrency 1-4`
+(default 1), and the page options. Exit codes: `0` passed; `1` critical or serious
+findings, or a story under `--min-score`; `2` some story could not be checked in full. A
+dev server gives component names and source files; a static build usually does not. MCP
+clients get the same through `audit_storybook`, and
+[`examples/storybook.yml`](examples/storybook.yml) runs it on a pull request. It was tried
+on Storybook 11.
+
+## Hear a real screen reader (optional)
+
+`tabstop announce <url|file>` tabs through a page in a browser window and records what a
+real screen reader says at each stop, next to what the browser exposes. It flags only
+silence and names that are not spoken. It has been run with Orca on Linux and NVDA on
+Windows; treat VoiceOver on macOS as experimental.
+
+It needs Node 24 or later, a desktop, and [Guidepup](https://www.guidepup.dev) installed
+beside tabstop: `npm install tabstop @guidepup/guidepup@0.41`, then follow
+[its setup guide](https://www.guidepup.dev/docs/guides/automated-environment-setup), which
+changes system settings. While it runs it replaces your screen reader and needs the window
+focus. It stops when done or on Ctrl+C, and starts your own screen reader again. Speech
+differs between screen readers, versions and settings. It does not replace testing by
+people who use one.
 
 ## What it checks
 
 - **Keyboard** — the table above, plus positive-`tabindex` hijacks and unnamed stops.
   A custom control that Tab reaches and a click works is reported when nothing from the
   control up to the window listens for keys. This reads the handlers; tabstop does not press
-  Enter or Space, because that could submit or delete something. A page-wide key listener
-  could be what handles them, so on such pages this is not reported: try it by hand.
+  Enter or Space unless you ask with `--press-keys`, because that activates controls. A
+  page-wide key listener could be what handles them, so on such pages this is not reported
+  without `--press-keys`.
 - **axe-core** WCAG 2.0/2.1/2.2 A+AA rules (roles, ARIA, names, contrast in browser mode…).
 - **Structure** — heading order, `<h1>`, landmarks, page title, `lang`. HTML without a doctype, `<html>`, `<head>` or `<body>`
   is audited as a component, so the page-level ones (title, `lang`, `<h1>`, `<main>`) are skipped, and the Notes say so.
@@ -148,12 +214,16 @@ Sources and their strength: [`docs/standards.md`](docs/standards.md).
 
 ## Fix mode
 
-`--fix` and `suggest_fixes` make deterministic edits to HTML:
+`--fix` and `suggest_fixes` make deterministic edits to HTML and JSX/TSX:
 
 - Fills a missing `lang` only from a language the page already declares, cleans up positive `tabindex`, hardens `target="_blank"` links.
 - Labels a form control only from its placeholder text, never from `name`.
 - Flags images that lack `alt` with a TODO; they stay reported until described.
-- Leaves JSX, and HTML with template code inside tags, untouched and returns a TODO.
+- In JSX and TSX, changes only the bytes being fixed, and only on plain elements such as `<img>`, never on components
+  such as `<Image>`. Where a `{...spread}` or an expression decides the value, or a label may live elsewhere, you get a
+  TODO with the line number. Clickable `<div>`s with no keyboard handling are reported as suggestions. Source files are
+  not scored: audit the running page or a Storybook story for that.
+- Leaves HTML with template code inside tags untouched and returns a TODO.
 - Refuses files that are not UTF-8 rather than damaging them.
 
 ## Exit codes and environment
@@ -166,7 +236,13 @@ below `--min-score`), `2` usage or runtime error.
 | `TABSTOP_CHROMIUM_PATH` | Chromium or Chrome binary for browser mode |
 | `TABSTOP_NO_SANDBOX=1` | Start Chromium without its sandbox, which is on by default. Needed as root and in most containers (the Docker image sets it). Audited pages are untrusted, so use it only in a throwaway container or for pages you trust |
 | `TABSTOP_ALLOW_PRIVATE_NETWORK=1` | Let the HTTP server audit private-network addresses. It refuses them by default; stdio and the CLI allow them |
-| `PORT`, `TABSTOP_HOST` | HTTP server port (8080) and bind address. Default `127.0.0.1`: only this machine can connect. `0.0.0.0` accepts others over IPv4 (the Docker image sets it), `::` over IPv6 as well |
+| `PORT`, `TABSTOP_HOST` | HTTP server port (8080) and bind address. Default `127.0.0.1`: only this machine can connect. `0.0.0.0` accepts others over IPv4 (the Docker image sets it), `::` over IPv6 as well. Anything but loopback needs authentication or `TABSTOP_ALLOW_UNAUTHENTICATED=1` |
+| `TABSTOP_ACCESS_TOKENS` | Static access tokens for the HTTP server: comma-separated `name:sha256hex` entries, or the absolute path of a file with one per line. [How to make one](PUBLISHING.md#who-may-use-it) |
+| `TABSTOP_OAUTH_ISSUER`, `TABSTOP_OAUTH_RESOURCE` | Accept OAuth access tokens from this authorization server, issued for this public URL (e.g. `https://tabstop.example.com/mcp`). Set both |
+| `TABSTOP_OAUTH_SCOPE`, `TABSTOP_OAUTH_JWKS_URL` | Optional: scopes a token must have; where the signing keys are, if the authorization server publishes no metadata |
+| `TABSTOP_ALLOW_UNAUTHENTICATED=1` | Let the HTTP server listen beyond this machine without authentication. It refuses to start otherwise |
+| `TABSTOP_REQUESTS_PER_MINUTE`, `TABSTOP_MAX_AUDITS_PER_CLIENT`, `TABSTOP_AUDITS_PER_DAY` | HTTP limits per client (60, 3 running or queued, 200). Off on loopback without authentication unless one is set |
+| `TABSTOP_TRUSTED_PROXY_HOPS` | How many proxies in front append to `X-Forwarded-For` (0). Set it behind a proxy, or all clients share one address |
 | `TABSTOP_ALLOWED_HOSTS` | Comma-separated host names the HTTP server answers to. When set, requests with a browser `Origin` from elsewhere are refused too. A server on loopback always allows only loopback names and these |
 | `TABSTOP_MAX_CONCURRENT_AUDITS` | MCP server audits running at once (2); 10 more queue |
 | `TABSTOP_AUDIT_TIMEOUT_MS` | MCP server limit per audit (130000) |
@@ -194,7 +270,7 @@ flowchart LR
 ```
 
 Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`, `keyboard_diff`,
-`suggest_fixes`, `list_standards`.
+`audit_storybook`, `suggest_fixes`, `list_standards`.
 
 ## Install per platform
 
@@ -208,8 +284,9 @@ Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`, `keyboard_diff`,
 (it includes Chromium; `compose.yaml` runs it locked down) behind HTTPS, then add `https://<your-host>/mcp` as a
 custom MCP connector. Perplexity: Settings → Connectors → Add custom connector →
 paste the URL (Streamable HTTP). ChatGPT: Settings → Connectors → add the same
-URL. No public instance is hosted, and the server has no authentication; read
-the hosting notes in [`PUBLISHING.md`](PUBLISHING.md) first.
+URL. No public instance is hosted. The server takes OAuth access tokens from your
+authorization server or static tokens, and refuses to face other machines without one;
+read the hosting notes in [`PUBLISHING.md`](PUBLISHING.md) first.
 
 | Platform | How |
 |---|---|
@@ -230,6 +307,13 @@ report is written to the job summary. Its `click`, `wait-for` and `viewport` inp
 work like the command line options above. The action runs the page's scripts, so use
 it on `pull_request`, not `pull_request_target`.
 
+Set `comment: true` to post the result as one comment on the pull request, updated on every
+push, or `comment: on-failure` to post only once the check has failed. The job needs
+`contents: read` and `pull-requests: write`. Pull requests from forks and Dependabot get a
+read-only token: you get a warning, the result is in the job summary, and the check's
+outcome is unchanged. In matrix jobs, set `comment-id` to the matrix value so each job keeps
+its own comment.
+
 [`examples/pr-audit.yml`](examples/pr-audit.yml) fails a PR on a low score.
 This repo runs its tests and audits its own fixture in
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
@@ -238,9 +322,7 @@ See [`CHANGELOG.md`](CHANGELOG.md) for what each version added.
 
 ## Roadmap
 
-- Later: hosted remote MCP with OAuth (DCR) for one-click ChatGPT/Perplexity;
-  screen-reader announcement simulation; JSX/TSX source fixes with AST; PR
-  review comments (GitHub App); component-level Storybook audits.
+- Later: a hosted remote MCP instance, and a GitHub App for line-level review comments.
 
 ## License
 

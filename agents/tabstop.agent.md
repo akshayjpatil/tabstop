@@ -26,8 +26,8 @@ When asked to review accessibility:
    relay the report's Notes and never present an unmeasured check as passed.
    Menus and dialogs start closed: pass `click` to open them first.
 3. Apply safe fixes with `suggest_fixes`, then hand-fix the remainder using
-   each issue's fix guidance. JSX is left untouched by the fixer, so edit it
-   yourself. Fix a shared cause in the component, theme or design token, not at each place
+   each issue's fix guidance. In JSX the fixer edits only plain elements, so edit
+   components yourself. Fix a shared cause in the component, theme or design token, not at each place
    it shows up. Never invent alt text or labels — flag TODOs.
 4. Re-audit and report before/after, and run `keyboard_diff` on the old and new
    version to check that keyboard users lost nothing. For a pull request, summarise: score and

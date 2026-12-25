@@ -9,7 +9,8 @@ Local (stdio) everywhere Node runs:
 `{ "mcpServers": { "tabstop": { "command": "npx", "args": ["-y", "tabstop", "mcp"] } } }`
 Remote (Streamable HTTP): `https://<your-host>/mcp` (deploy the repo Dockerfile; it includes
 Chromium, and refuses private-network targets unless
-`TABSTOP_ALLOW_PRIVATE_NETWORK=1`).
+`TABSTOP_ALLOW_PRIVATE_NETWORK=1`). It needs sign-in configured before it accepts connections
+from other machines: see "Who may use it" in PUBLISHING.md.
 
 - **ChatGPT / Codex** — plugin manifest `plugin.json` (+ `.codex-plugin/plugin.json`
   compat), skill in `skills/tabstop/`, servers in `mcp.json`. Or add the remote
