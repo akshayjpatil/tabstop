@@ -148,7 +148,7 @@ test("problems the old walk did rule out are still new", () => {
   const issues = [mouseOnly("Share", "#share")];
   for (const walkEnd of ["complete", "modal"]) { // the same dialog was walked in full both times
     const d = diffKeyboard(report(["A"], { walkEnd }), report(["A", dark("B")], { walkEnd, issues }));
-    assert.deepEqual([names(d.focusLost), names(d.unreachable), d.notCompared], [["B"], ["Share"], { focus: [], unreachable: [] }], walkEnd);
+    assert.deepEqual([names(d.focusLost), names(d.unreachable), d.notCompared], [["B"], ["Share"], { focus: [], unreachable: [], inoperable: [] }], walkEnd);
   }
   // A stop the old walk did reach is compared however that walk ended.
   assert.deepEqual(names(diffKeyboard(report(["A"], { walkEnd: "trap" }), report([dark("A")])).focusLost), ["A"]);

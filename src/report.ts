@@ -1,4 +1,4 @@
-import type { AuditReport } from "./types.js";
+import type { AuditReport, PageSetup } from "./types.js";
 
 // Everything that came from the audited page goes through inline() or code(), so page text
 // cannot start a heading, break the table or smuggle links and HTML into the report.
@@ -23,12 +23,19 @@ export function code(s: string): string {
 /** Tables split on pipes even inside code. An already escaped pipe becomes the equivalent CSS hex escape. */
 export const tableCode = (s: string) => code(s.replace(/\\\|/g, "\\7c ").replace(/\|/g, "\\|"));
 
+/** The state a page was checked in, as the end of "Checked ...". */
+export function describeSetup({ viewport, waitFor, click = [] }: PageSetup): string {
+  return [...(viewport ? [`at ${viewport.width}×${viewport.height}px`] : []), ...(waitFor ? [`once ${code(waitFor)} was visible`] : []),
+    ...(click.length ? [`after clicking ${click.map(code).join(", then ")}`] : [])].join(", ");
+}
+
 export function toMarkdown(r: AuditReport): string {
   const lines: string[] = [];
   lines.push(`# tabstop report — ${inline(r.target)}`, "",
     `**Score: ${r.score}/100** · ${r.summary.total} issue(s) ` +
     `(${r.summary.critical} critical, ${r.summary.serious} serious, ${r.summary.moderate} moderate, ${r.summary.minor} minor) · ` +
     `mode: ${r.mode} · ${r.timestamp}`, "");
+  if (r.setup) lines.push(`Checked ${describeSetup(r.setup)}.`, "");
   if (r.notes.length) lines.push("**Limits of this run:**", "", ...r.notes.map(n => `- ${inline(n)}`), "");
   const std = r.standard;
   if (std) lines.push(`## Standard: ${std.name}`, "",

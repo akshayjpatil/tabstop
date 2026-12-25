@@ -15,7 +15,7 @@ import { buildServer } from "../dist/mcp.js";
 import "./chromium.mjs";
 
 const cwd = fileURLToPath(new URL("..", import.meta.url));
-const TOOLS = ["audit_html", "audit_url", "keyboard_walkthrough", "list_standards", "suggest_fixes"];
+const TOOLS = ["audit_html", "audit_url", "keyboard_diff", "keyboard_walkthrough", "list_standards", "suggest_fixes"];
 const init = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "0" } } };
 const call = (name, args, id = 1) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
 
@@ -118,7 +118,7 @@ test("tools carry truthful annotations", async () => {
   for (const t of (await client.listTools()).tools) {
     assert.equal(t.annotations.readOnlyHint, true, t.name);
     assert.equal(t.annotations.destructiveHint, false, t.name);
-    assert.equal(t.annotations.openWorldHint, ["audit_url", "keyboard_walkthrough"].includes(t.name), t.name);
+    assert.equal(t.annotations.openWorldHint, ["audit_url", "audit_html", "keyboard_walkthrough", "keyboard_diff"].includes(t.name), t.name);
   }
 });
 
@@ -252,7 +252,7 @@ test("isolated jobs: limited concurrency, bounded queue, cancellable", async () 
   const run = isolatedRunner({ max: 1, maxQueued: 1, timeoutMs: 20000 });
   const heavy = '<a href="x">a</a>'.repeat(20000);
   const ac = new AbortController();
-  const first = run("auditHtml", [heavy], ac.signal);
+  const first = run("auditSource", [heavy, { mode: "dom" }], ac.signal);
   const second = run("fixHtml", ["<img src=x>"]);
   await assert.rejects(run("fixHtml", [""]), /busy/);
   ac.abort();
@@ -264,7 +264,7 @@ test("isolated jobs: limited concurrency, bounded queue, cancellable", async () 
 test("isolated jobs: a cancelled waiter leaves the queue at once", async () => {
   const run = isolatedRunner({ max: 1, maxQueued: 1, timeoutMs: 20000 });
   const running = new AbortController(), queued = new AbortController();
-  const first = run("auditHtml", ['<a href="x">a</a>'.repeat(20000)], running.signal);
+  const first = run("auditSource", ['<a href="x">a</a>'.repeat(20000), { mode: "dom" }], running.signal);
   const second = run("fixHtml", [""], queued.signal);
   queued.abort();
   const t = Date.now();
@@ -297,7 +297,7 @@ test("HTTP: clients that disconnect free their place in the queue", async () => 
 
 test("isolated jobs: running out of memory is reported and contained", async () => {
   const run = isolatedRunner({ memoryMb: 40, timeoutMs: 60000 });
-  await assert.rejects(run("auditHtml", ["<b><i>x</i></b>".repeat(60000)]), /too much memory/);
+  await assert.rejects(run("auditSource", ["<b><i>x</i></b>".repeat(60000), { mode: "dom" }]), /too much memory/);
 });
 
 const chromium = process.env.TABSTOP_CHROMIUM_PATH;

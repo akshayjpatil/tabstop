@@ -10,14 +10,16 @@ import { fixHtml } from "./fix.js";
 import { decodeHtml } from "./net.js";
 import { toMarkdown } from "./report.js";
 import { getStandard, standardsToMarkdown, withStandard } from "./standards.js";
-import type { AuditOptions } from "./types.js";
+import { parseViewport } from "./setup.js";
+import type { AuditOptions, PageSetup } from "./types.js";
 
 const HELP = `tabstop ${VERSION} — the accessibility agent that tabs through your page.
 Scanners check your DOM. tabstop checks your tab order.
 
 Usage:
   tabstop audit <url|file.html> [--json] [--md] [--fix] [--mode M] [--standard ID] [--min-score N]
-  tabstop diff <before> <after> [--json] [--fail-on LIST] [--label TEXT]
+                                      [page options]
+  tabstop diff <before> <after> [--json] [--fail-on LIST] [--label TEXT] [page options]
                                       Compare the keyboard walk of two versions of a page (needs a browser)
   tabstop standards                   List the standards and mandates --standard accepts
   tabstop mcp [--http] [--port N]     Start the MCP server (stdio default)
@@ -37,6 +39,11 @@ Options:
   --label       diff only. A name for the page in the report heading
   --port        Port for mcp --http (default: $PORT or 8080)
 
+Page options (these need a browser, so audit then uses browser mode; diff does the same to both versions):
+  --click       Click the element this selector matches first, e.g. to open a menu. Repeat it for more clicks
+  --wait-for    Wait until an element matching this selector is visible
+  --viewport    Window size, such as 390x844 for a phone layout. Default: 1280x800
+
 Exit codes:
   0  passed    1  gate failed (see --min-score)    2  usage error, or the audit could not run`;
 
@@ -44,8 +51,10 @@ const OPTIONS = {
   help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" },
   json: { type: "boolean" }, md: { type: "boolean" }, fix: { type: "boolean" }, mode: { type: "string" }, "min-score": { type: "string" }, standard: { type: "string" },
   "fail-on": { type: "string" }, label: { type: "string" }, http: { type: "boolean" }, port: { type: "string" },
+  click: { type: "string", multiple: true }, "wait-for": { type: "string" }, viewport: { type: "string" },
 } as const;
-const COMMAND_FLAGS: Record<string, string[]> = { audit: ["json", "md", "fix", "mode", "min-score", "standard"], diff: ["json", "md", "fail-on", "label"], standards: [], mcp: ["http", "port"] };
+const PAGE_FLAGS = ["click", "wait-for", "viewport"];
+const COMMAND_FLAGS: Record<string, string[]> = { audit: ["json", "md", "fix", "mode", "min-score", "standard", ...PAGE_FLAGS], diff: ["json", "md", "fail-on", "label", ...PAGE_FLAGS], standards: [], mcp: ["http", "port"] };
 
 /** A number option within a range, or undefined when not given. */
 function numberOption(flag: string, value: string | undefined, max: number, integer: boolean): number | undefined {
@@ -117,10 +126,14 @@ async function main() {
 
   if (values.json && values.md) throw new Error("Use either --json or --md, not both.");
 
+  for (const f of ["click", "wait-for"] as const) if ([values[f]].flat().some(v => v !== undefined && !v.trim())) throw new Error(`--${f} needs a selector.`);
+  const setup: PageSetup = { ...(values.viewport !== undefined ? { viewport: parseViewport(values.viewport, "--viewport") } : {}),
+    ...(values["wait-for"] ? { waitFor: values["wait-for"] } : {}), ...(values.click ? { click: values.click } : {}) };
+
   if (cmd === "diff") {
     if (args.length !== 2) throw new Error("Give two versions of a page to compare: tabstop diff <before> <after>.");
     const failOn = parseFailOn(values["fail-on"]);
-    const diff = await compareTargets(args[0], args[1]);
+    const diff = await compareTargets(args[0], args[1], setup);
     const failed = diffFailures(diff, failOn);
     console.log(values.json ? JSON.stringify({ ...diff, failed }, null, 2) : toDiffMarkdown(diff, { label: values.label, failOn }));
     // An incomplete comparison is not a pass, but it is not a found regression either.
@@ -131,8 +144,10 @@ async function main() {
   if (args.length !== 1) throw new Error(args.length ? "Give one URL or file at a time." : "Give a URL or an HTML file to audit.");
   const minScore = numberOption("min-score", values["min-score"], 100, false);
   if (values.standard !== undefined) getStandard(values.standard); // fail before any file is touched
-  const mode = values.mode as AuditOptions["mode"];
+  const needsBrowser = Object.keys(setup).length > 0;
+  const mode = (values.mode ?? (needsBrowser ? "browser" : undefined)) as AuditOptions["mode"];
   if (mode !== undefined && !["auto", "dom", "browser"].includes(mode)) throw new Error(`--mode must be auto, dom or browser, not "${mode}".`);
+  if (needsBrowser && mode === "dom") throw new Error("--click, --wait-for and --viewport need a browser, so they do not work with --mode dom.");
   const target = /^file:\/\//i.test(args[0]) ? fileURLToPath(args[0]) : args[0];
   const isUrl = /^https?:\/\//i.test(target);
   if (!isUrl && /^[a-z][a-z\d+.-]+:\/\//i.test(target)) throw new Error("Only http:// and https:// URLs, or local files, can be audited.");
@@ -140,8 +155,8 @@ async function main() {
 
   const bytes = isUrl ? null : await readTarget(target);
   const source = !bytes ? "" : values.fix ? await fixFile(target, bytes) : decodeHtml(bytes);
-  const audited = isUrl ? await auditUrl(target, { mode })
-    : mode === "browser" ? { ...await auditUrl(pathToFileURL(resolve(target)).href, { mode }), target }
+  const audited = isUrl ? await auditUrl(target, { mode, ...setup })
+    : mode === "browser" || needsBrowser ? { ...await auditUrl(pathToFileURL(resolve(target)).href, { mode: "browser", ...setup }), target }
     : await auditHtml(source, target);
   const report = values.standard === undefined ? audited : withStandard(audited, values.standard);
   console.log(values.json ? JSON.stringify(report, null, 2) : toMarkdown(report));

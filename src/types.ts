@@ -4,7 +4,7 @@ export interface Issue {
   message: string; selector: string; html?: string; fix: string; source: "axe" | "tabstop";
   /** Keyboard traps only: the controls focus cycles through. */
   cycle?: string[];
-  /** Mouse-only controls only: the control's text or label, which tells it apart when a new one takes its place. */
+  /** Mouse-only controls, and those Enter and Space do not work: the control's text or label, which tells it apart when a new one takes its place. */
   name?: string;
   /** Mouse-only controls only: set when just a walk of the whole page can find this, so its absence from a shorter one means nothing. */
   fullWalkOnly?: boolean;
@@ -33,10 +33,21 @@ export interface AuditReport {
   startsMidPage?: boolean;
   /** Browser mode only: false when the search for mouse-only controls failed or covered only part of the page. */
   mouseOnlyChecked?: boolean;
+  /** Browser mode only, when the caller asked for one: the state the page was checked in. */
+  setup?: PageSetup;
   /** Present when the caller chose a standard. Never a compliance verdict. */
   standard?: import("./standards.js").StandardSummary;
 }
-export interface AuditOptions {
+/** How to load a page and what to do on it before it is checked. Browser mode only. */
+export interface PageSetup {
+  /** Window size in CSS pixels. Default 1280 x 800. */
+  viewport?: { width: number; height: number };
+  /** Selector of an element that must be visible before going on, for content that loads late. */
+  waitFor?: string;
+  /** Selectors of elements to click, in order, e.g. to open a menu or dismiss a cookie banner. Each must match one element. */
+  click?: string[];
+}
+export interface AuditOptions extends PageSetup {
   /** auto = browser when Chromium is available, else DOM. browser = fail if unavailable. */
   mode?: "auto" | "dom" | "browser";
   /** false = refuse loopback/private/link-local addresses, including via redirects (hosted server). Default true. */

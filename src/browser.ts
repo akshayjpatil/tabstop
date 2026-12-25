@@ -1,14 +1,16 @@
 import { inflateSync } from "node:zlib";
 import axe from "axe-core";
 import type { Browser, BrowserContext, CDPSession, Frame, LaunchOptions, Page } from "playwright-core";
-import { AXE_OPTIONS, auditHtml, axeToIssues, buildReport, explainedByContext, pageFactIssues, VAGUE_LINK, type PageFacts } from "./engine.js";
+import { AXE_OPTIONS, auditHtml, axeToIssues, buildReport, COMPONENT_NOTE, explainedByContext, isPageRule, isWholePage, pageFactIssues, VAGUE_LINK, type PageFacts } from "./engine.js";
 import { startGuardProxy } from "./net.js";
-import type { AuditOptions, AuditReport, Issue, Severity, TabStop, WalkEnd } from "./types.js";
+import type { AuditOptions, AuditReport, Issue, PageSetup, Severity, TabStop, WalkEnd } from "./types.js";
 
 const VIEWPORT = { width: 1280, height: 800 };
 const NAV_TIMEOUT = 30_000;
 const LOAD_TIMEOUT = 8_000;
 const IDLE_TIMEOUT = 4_000;
+/** For --wait-for and for each --click. */
+const SETUP_TIMEOUT = 10_000;
 const AXE_TIMEOUT = 20_000;
 const CALL_TIMEOUT = 5_000;
 /** For helpers that visit every element. They stop themselves after SCAN_BUDGET, so this is only a backstop. */
@@ -48,6 +50,11 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
   const byId = new Map<number, Element>();
   const visited = new Set<Element>();
   const listeners = new Map<Element, Set<string>>();
+  /** What handles key presses: elements, the document or the window. Null until it is known, and when it cannot be. */
+  let keyed: Set<EventTarget> | null = null;
+  const keyListeners = new Set<EventTarget>();
+  /** Controls on screen when the page had loaded. Null until noted. Others came later, such as the items of a menu. */
+  let present: Set<Element> | null = null;
   let candidates: Candidate[] = [];
   let axeTargets = new Set<Element>();
   let modalsAtStart: Element[] = [];
@@ -71,6 +78,10 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
   // compare renderings, so its handlers cannot move focus or alter the page.
   for (const type of ["focus", "blur", "focusin", "focusout"])
     window.addEventListener(type, e => { if (muted) e.stopImmediatePropagation(); }, true);
+
+  /** What a click before the walk landed on. */
+  let clicked: Element | null = null;
+  window.addEventListener("click", e => { clicked = e.composedPath()[0] as Element; }, true);
 
   // --- DOM traversal across open shadow roots ---
   function composedParent(node: Element): Element | null {
@@ -260,6 +271,8 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
   /** Records the focused element as visited and describes it. */
   function visit() {
     const el = activeElement()!;
+    // Asked first: the page may have reacted to focus by the time the rest is read.
+    const inoperable = isInoperable(el);
     visited.add(el);
     const cs = getComputedStyle(el);
     const r = $(el).getBoundingClientRect();
@@ -271,7 +284,7 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
         !(r.left <= 0 && r.top <= 0 && r.right >= innerWidth && r.bottom >= innerHeight),
       // WCAG's Understanding document accepts the text caret as a focus indicator.
       caret: $(el).matches(TEXT_ENTRY) && !$(el as HTMLInputElement).readOnly && isVisible(el) && !/^(transparent|rgba\(.*, 0\))$/.test(cs.caretColor),
-      box: indicatorBox(el), obscuredBy: obscuredBy(el), small: undersized(el), behindModal: isBehindModal(el),
+      box: indicatorBox(el), obscuredBy: obscuredBy(el), small: undersized(el), behindModal: isBehindModal(el), inoperable,
     };
   }
 
@@ -302,6 +315,30 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
     return !activeElement();
   }
   function naturalFocus(id: number) { (byId.get(id) as HTMLElement).focus({ preventScroll: true }); }
+
+  // --- Menus and other parts of the page that close when focus leaves them ---
+  function notePresent() { present = new Set([...deepElements(document)].filter(e => isTabbable(e) && isVisible(e))); }
+  const cameLater = (el: Element) => !!present && !present.has(el);
+  const isTransient = (id: number) => cameLater(byId.get(id)!);
+  const isShown = (id: number) => { const el = byId.get(id)!; return $(el).isConnected && isVisible(el); };
+  /** Controls to move focus to while watching one that is only on screen as long as focus is near it, nearest relatives first.
+   *  Anything else could close what the control is in for good, so it is used only when `reopens` says focus brings it back. */
+  function neighbours(id: number, reopens: boolean): number[] {
+    const el = byId.get(id)!, found = new Set<Element>();
+    const usable = (e: Element) => e !== el && !composedContains(e, el) && !composedContains(el, e) && isTabbable(e) && isVisible(e) && !isOpaque(e);
+    for (let up = composedParent(el), n = 0; up && up !== $(document).body && n < 6; up = composedParent(up), n++)
+      for (const e of $(up).querySelectorAll(NATIVE + ",[tabindex]")) if (cameLater(e) && usable(e)) found.add(e);
+    if (reopens) for (const e of [...visited].reverse()) if (usable(e)) found.add(e);
+    return [...found].slice(0, 6).map(idOf);
+  }
+  /** Moves focus to a neighbour, page scripts included. Its box, or null if focus or the watched control did not stay. */
+  async function focusNeighbour(id: number, neighbour: number): Promise<Box | null> {
+    const el = byId.get(id)!, other = byId.get(neighbour)!, before = boxOf(el);
+    (other as HTMLElement).focus({ preventScroll: true });
+    await nextFrame(); await new Promise(r => setTimeout(r, 80)); await nextFrame();
+    const now = boxOf(el), still = Math.abs(now.left - before.left) < 1 && Math.abs(now.top - before.top) < 1;
+    return activeElement() === other && isShown(id) && still ? boxOf(other) : null;
+  }
 
   // --- Focus obscured (2.4.11) ---
   function deepElementFromPoint(x: number, y: number): Element | null {
@@ -406,6 +443,30 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
     const own: unknown[] = [el.onclick, el.__click, el.$$click];
     for (const key of Object.keys(el)) if (key.startsWith("__reactProps$")) own.push(el[key]?.onClick);
     return own.some(h => typeof h === "function" ? !doesNothing(Function.prototype.toString.call(h)) : Array.isArray(h));
+  }
+  function noteKeyListener(target: EventTarget, source: string) {
+    // React listens for every event on its root, with a function of four parameters where a page's own takes the event alone.
+    // What React then calls is read from the props instead.
+    if (Object.keys(target).some(k => k.startsWith("_reactListening")) && /^function\b[^(]*\((\s*[\w$]+\s*,){3}\s*[\w$]+\s*\)/.test(source)) return;
+    if (!(source && doesNothing(source))) keyListeners.add(target);
+  }
+  function keyListenersKnown() { keyed = keyListeners; }
+  /** True if a React component around the element, also across a portal, handles key presses. */
+  function hasReactKeyHandler(el: any): boolean {
+    const key = Object.keys(el).find(k => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$"));
+    for (let fiber = key && el[key], n = 0; fiber && n < 5000; fiber = fiber.return, n++)
+      if (/onKey(Down|Up|Press)/.test(Object.keys(fiber.memoizedProps ?? {}).join())) return true;
+    return false;
+  }
+  /** Tab reaches it and a click works, but nothing on the way from it to the window listens for a key. Browsers turn Enter
+   *  and Space into a click on native controls only. A listener anywhere on that path may well do the job, so then this says no. */
+  function isInoperable(el: Element): boolean {
+    if (!keyed || isNative(el) || isOpaque(el) || $(el).matches(TEXT_ENTRY + ',label,[aria-disabled="true"]') || !hasClickHandler(el) || !isVisible(el)) return false;
+    const role = $(el).matches(WIDGET + "," + COMPOSITE_ITEM);
+    if (!role && !(looksClickable(el, true) && (getComputedStyle(el).cursor === "pointer" || $(el).hasAttribute("onclick")))) return false;
+    // Reacting to focus itself is another way to work, and a control inside may offer the same action.
+    if (listeners.get(el)?.has("focus") || [...$(el).querySelectorAll("*")].some(isTabbable)) return false;
+    return !keyed.has(window) && !keyed.has(document) && !closestComposed(el, e => keyed!.has(e) || keyed!.has($(e).getRootNode())) && !hasReactKeyHandler(el);
   }
   /** What a mouse user would take for a control: small or pointer-cursored, with something to see. */
   function looksClickable(el: Element, pointer: boolean): boolean {
@@ -521,10 +582,21 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
   }
   /** Focus already placed inside the page (autofocus, #fragment) means the walk starts part-way through. */
   const startsMidPage = () => !!activeElement() || !!$(document).querySelector(":target");
+  /** True if that click made the page put focus somewhere else, such as on the first item of the menu it opened. */
+  function clickMovedFocus(): boolean {
+    const el = activeElement();
+    return !!el && !!clicked && !composedContains(el, clicked);
+  }
   const describeFrame = (el: Element) => {
     const cs = getComputedStyle(el);
     return { selector: selector(el), dx: $(el).clientLeft + parseFloat(cs.paddingLeft), dy: $(el).clientTop + parseFloat(cs.paddingTop) };
   };
+  /** This window and every same-origin one inside it. */
+  function windows(): Window[] {
+    return [window, ...[...deepElements(document)].filter(e => e instanceof HTMLIFrameElement).flatMap(e => {
+      try { return (e as any).contentWindow.__tabstop.windows() as Window[]; } catch { return []; }
+    })];
+  }
   const sameOriginAsTop = () => { try { return !!window.top!.document; } catch { return false; } };
   /** The window an element of any same-origin frame belongs to. */
   function windowOf(el: Element): any {
@@ -573,8 +645,8 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
   const isConnected = (id: number) => !!byId.get(id)?.isConnected;
 
   const helpers = { isConnected, activeElement, activeAcrossFrames, focusInfo, settle, visit, mutedBlur, mutedFocus, naturalBlur, naturalFocus,
-    noteListener, collectCandidates, unreachable, unvisitedCount, setAxeTargets, startsMidPage, describeFrame, sameOriginAsTop,
-    noteModals, windowOf, structure, withoutFieldValues };
+    noteListener, collectCandidates, unreachable, unvisitedCount, setAxeTargets, startsMidPage, clickMovedFocus, describeFrame, sameOriginAsTop,
+    noteModals, windowOf, structure, withoutFieldValues, notePresent, isTransient, isShown, neighbours, focusNeighbour, noteKeyListener, keyListenersKnown, windows };
   if (!(window as any).__tabstop) Object.defineProperty(window, "__tabstop", { value: helpers, enumerable: false });
   return helpers;
 }
@@ -598,7 +670,7 @@ function withTimeout<T>(work: Promise<T>, ms: number, what: string): Promise<T> 
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
 
-const SCANS = new Set<keyof Helpers>(["structure", "collectCandidates", "unreachable", "noteModals", "unvisitedCount"]);
+const SCANS = new Set<keyof Helpers>(["structure", "collectCandidates", "unreachable", "noteModals", "unvisitedCount", "notePresent"]);
 
 /** Calls one in-page helper by name. */
 function call<K extends keyof Helpers>(frame: Frame, name: K, ...args: Parameters<Helpers[K]>): Promise<Awaited<ReturnType<Helpers[K]>>> {
@@ -638,12 +710,18 @@ function decodePng(png: Buffer): Pixels {
 
 const TILE = 16;
 
+function overlap(a: Rect, b: Rect): Rect | null {
+  const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
+  const width = Math.min(a.x + a.width, b.x + b.width) - x, height = Math.min(a.y + a.height, b.y + b.height) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : null;
+}
+
 /** Compares shots taken with focus, twice without it, and with it again. Without a second one of either kind, less is known. Counts pixels that differ by an amount a person could see.
  *  Only a change that comes and goes with focus is an indicator; one that does not come back (`stuck`) may be the page moving on
  *  its own, and pixels that differ between two shots in the same state certainly are (`noisy`). `later` is one more shot with focus,
  *  after a pause: whatever moved during it is left out, along with its surroundings. `restless` collects where that was, so that
- *  a change there that did not come back needs no second look at the next stop. */
-function compareShots(focused: Buffer, blurred: Buffer, blurredAgain: Buffer, refocused?: Buffer, later?: Buffer, restless = new Set<number>()): { changed: boolean; stuck: boolean; noisy: boolean } {
+ *  a change there that did not come back needs no second look at the next stop. `ignore` is a part of the shot to leave out. */
+function compareShots(focused: Buffer, blurred: Buffer, blurredAgain: Buffer, refocused?: Buffer, later?: Buffer, restless = new Set<number>(), ignore?: Rect): { changed: boolean; stuck: boolean; noisy: boolean } {
   if (focused.equals(blurred)) return { changed: false, stuck: false, noisy: !blurred.equals(blurredAgain) };
   const shots = [focused, blurred, blurredAgain, refocused, later].map(b => b && decodePng(b));
   const [a, b, c] = shots as NonNullable<(typeof shots)[number]>[], [, , , d, e] = shots;
@@ -655,7 +733,9 @@ function compareShots(focused: Buffer, blurred: Buffer, blurredAgain: Buffer, re
   const columns = Math.ceil(a.width / TILE), tileOf = (i: number) => Math.floor(Math.floor(i / a.width) / TILE) * columns + Math.floor((i % a.width) / TILE);
   const moving = new Set<number>(), changedAt: number[] = [], stuckAt: number[] = [];
   let noise = 0;
+  const isIgnored = (x: number, y: number) => !!ignore && x >= ignore.x && x < ignore.x + ignore.width && y >= ignore.y && y < ignore.y + ignore.height;
   for (let i = 0; i < a.width * a.height; i++) {
+    if (isIgnored(i % a.width, Math.floor(i / a.width))) continue;
     if (differs(b, c, i) || (d && e && differs(d, e, i))) { noise++; if (e) moving.add(tileOf(i)); }
     else if (differs(a, b, i)) (!d || (differs(d, b, i) && !differs(a, d, i)) ? changedAt : stuckAt).push(tileOf(i));
   }
@@ -697,16 +777,22 @@ async function launchBrowser(chromium: typeof import("playwright-core").chromium
     (executablePath ? ` (the current value, ${executablePath}, did not start).` : "."));
 }
 
+/** Where given HTML is served from. The .invalid domain never exists, and requests to it are answered here. */
+const INLINE_URL = "http://tabstop.invalid/";
+
 const GUARD_ARGS = ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--dns-prefetch-disable", "--disable-quic"];
 
 /** Loads the page. In guarded mode, assertAllowed throws once the main frame has been refused by the network guard,
  *  which can also happen after load, when a script or meta refresh sends the page to a private address. */
-async function openPage(context: BrowserContext, url: string, guarded: boolean): Promise<{ page: Page; assertAllowed(): void }> {
+async function openPage(context: BrowserContext, url: string, guarded: boolean, setup: PageSetup, html?: string): Promise<{ page: Page; assertAllowed(): void }> {
   await context.addInitScript({ content: `(${installPageHelpers})(${explainedByContext}, ${VAGUE_LINK});` });
   // The proxy enforces the address policy; this only stops schemes that would not go through it, such as file:.
   // Handlers must not throw or reject: outside a request's own promise that would take down a hosting server.
   if (guarded) await context.route("**/*", route =>
     (/^(https?|data|blob|about):/i.test(route.request().url()) ? route.continue() : route.abort("blockedbyclient")).catch(() => {}));
+  // Given HTML gets an origin of its own, so it can reach neither local files nor a real site's storage.
+  if (html !== undefined) await context.route(`${INLINE_URL}**`, route => (route.request().url() === INLINE_URL && route.request().isNavigationRequest()
+    ? route.fulfill({ contentType: "text/html; charset=utf-8", body: html }) : route.fulfill({ status: 404, body: "" })).catch(() => {}));
   const page = await context.newPage();
   page.on("dialog", d => { d.dismiss().catch(() => {}); });
   context.on("page", popup => { if (popup !== page) popup.close().catch(() => {}); });
@@ -730,8 +816,26 @@ async function openPage(context: BrowserContext, url: string, guarded: boolean):
   // Slow third parties or long polling must not fail the audit: wait a little, then use what has rendered.
   await page.waitForLoadState("load", { timeout: LOAD_TIMEOUT }).catch(() => {});
   await page.waitForLoadState("networkidle", { timeout: IDLE_TIMEOUT }).catch(() => {});
+  await prepare(page, setup);
   assertAllowed();
   return { page, assertAllowed };
+}
+
+/** Brings the page into the state the caller asked for. A step that cannot be done is an error: carrying on would audit another state. */
+async function prepare(page: Page, { waitFor, click = [] }: PageSetup) {
+  const reason = (e: unknown, selector: string) => {
+    const text = String((e as Error)?.message ?? e), many = /resolved to (\d+) elements/.exec(text);
+    return many ? `${many[1]} elements match; use a selector that matches one.` : /Timeout/.test(text) ? `no matching element was ${selector === waitFor ? "visible" : "visible and clickable"} within ${SETUP_TIMEOUT / 1000} seconds.`
+      : text.split("\n")[0].replace(/^[\w.]+: /, "");
+  };
+  if (waitFor) await page.locator(waitFor).first().waitFor({ state: "visible", timeout: SETUP_TIMEOUT })
+    .catch(e => { throw new Error(`Could not wait for "${waitFor}": ${reason(e, waitFor)}`); });
+  await Promise.all(page.frames().map(f => call(f, "notePresent").catch(() => {})));
+  for (const selector of click) {
+    await page.locator(selector).click({ timeout: SETUP_TIMEOUT }).catch(e => { throw new Error(`Could not click "${selector}": ${reason(e, selector)}`); });
+    await page.waitForTimeout(300); // for what it opens to appear, or to start loading
+    await page.waitForLoadState("networkidle", { timeout: IDLE_TIMEOUT }).catch(() => {});
+  }
 }
 
 async function sameOriginFrames(page: Page): Promise<Frame[]> {
@@ -779,7 +883,7 @@ class KeyboardWalk {
   /** Tiles of the viewport seen moving while focus stayed put. */
   private restless = new Set<number>();
 
-  constructor(private page: Page, private cdp: CDPSession) {}
+  constructor(private page: Page, private cdp: CDPSession, private viewport: { width: number; height: number }) {}
 
   addIssue(rule: string, severity: Severity, wcag: string, message: string, selector: string, fix: string, html?: string, name?: string) {
     this.issues.push({ id: `kb-${++this.count}`, rule, severity, wcag, message, selector, fix, source: "tabstop", ...(html ? { html } : {}), ...(name ? { name } : {}) });
@@ -814,6 +918,16 @@ class KeyboardWalk {
     return this.readFocus();
   }
 
+  /** Gives the focused element focus again as if a key had put it there, because browsers style focus set by a mouse differently. */
+  private async focusAsKeyboard(): Promise<FocusInfo | null> {
+    const focus = await this.readFocus();
+    if (!focus) return null;
+    await withTimeout(this.page.keyboard.press("ScrollLock"), CALL_TIMEOUT, "Pressing a key");
+    await call(focus.frame, "mutedBlur", focus.id);
+    await call(focus.frame, "mutedFocus", focus.id);
+    return this.readFocus();
+  }
+
   async prefix(frame: Frame): Promise<string> {
     if (!frame.parentFrame()) return "";
     let prefix = this.framePrefix.get(frame);
@@ -836,7 +950,7 @@ class KeyboardWalk {
       x = at.x + dx; y = at.y + dy;
     }
     const left = Math.max(0, box.left + x), top = Math.max(0, box.top + y);
-    const width = Math.min(VIEWPORT.width, box.right + x) - left, height = Math.min(VIEWPORT.height, box.bottom + y) - top;
+    const width = Math.min(this.viewport.width, box.right + x) - left, height = Math.min(this.viewport.height, box.bottom + y) - top;
     return width >= 1 && height >= 1 ? { x: left, y: top, width, height } : null;
   }
 
@@ -870,25 +984,32 @@ class KeyboardWalk {
     const { frame, id } = focus;
     let noisy = false;
     try {
+      // A control that is not painted itself, such as a checkbox drawn by its label, never counts as shown.
+      const shown = await call(frame, "isShown", id), gone = async () => shown && !await call(frame, "isShown", id);
       if (clip) {
         const focused = await this.shoot(clip);
         const blurred = await call(frame, "mutedBlur", id) ? await this.shoot(clip) : null;
+        const hides = !!blurred && await gone();
         const restored = await call(frame, "mutedFocus", id);
         const near = blurred && compareShots(focused, blurred, blurred, restored && !focused.equals(blurred) ? await this.shoot(clip) : undefined);
+        // The control went away with focus, or a script may take it away: then the page changing proves nothing about an indicator.
+        if (hides) return restored ? await this.differsFromNeighbours(focus, clip, true) : null;
         if (near?.changed) return true;
         if (!restored) return null;
+        if (shown && await call(frame, "isTransient", id)) return await this.differsFromNeighbours(focus, clip, false);
         noisy = !!near && (near.noisy || near.stuck);
       }
       // Nothing changed next to the element. Before reporting that, let the page's own scripts react
       // to the blur and look at the whole viewport, which catches indicators drawn by script or elsewhere.
-      const all = { x: 0, y: 0, ...VIEWPORT };
+      const all = { x: 0, y: 0, ...this.viewport };
       const focused = await this.shoot(all);
       if (!await call(frame, "naturalBlur", id)) return null;
-      const blurred = await this.shoot(all);
+      const blurred = await this.shoot(all), closed = await gone();
       const shots = [blurred, focused.equals(blurred) ? blurred : await this.shoot(all)] as const;
       await call(frame, "naturalFocus", id);
       await call(frame, "settle");
       const back = (await this.readFocus())?.key === focus.key || await call(frame, "mutedFocus", id);
+      if (closed) return null; // what changed is that something closed
       let anywhere = compareShots(focused, ...shots);
       if (anywhere.changed && back) {
         // Something changed, perhaps a clock. See if it comes back with focus, then watch for what moves without any help.
@@ -907,6 +1028,34 @@ class KeyboardWalk {
       await call(frame, "mutedFocus", id).catch(() => {});
       return null;
     }
+  }
+
+  /** For a control that is only there while focus is near it: compares it having focus with another control there having it.
+   *  Null when no such comparison could be made of the whole control. */
+  private async differsFromNeighbours({ frame, id, key }: FocusInfo, clip: Rect, reopens: boolean): Promise<boolean | null> {
+    const refocus = async () => {
+      await call(frame, "naturalFocus", id); await call(frame, "settle");
+      return (await this.readFocus())?.key === key || await call(frame, "mutedFocus", id);
+    };
+    /** The part of the shot that no comparison has covered yet. */
+    let unseen: Rect | null = null, judged = false;
+    for (const other of await call(frame, "neighbours", id, reopens)) {
+      const focused = await this.shoot(clip);
+      const box = await call(frame, "focusNeighbour", id, other);
+      const elsewhere = box && await this.shoot(clip);
+      if (!await refocus()) return null;
+      if (!elsewhere) continue;
+      // The neighbour's own indicator must not count as this control's.
+      const pad = 6, at = await this.toClip(frame, { left: box.left - pad, top: box.top - pad, right: box.right + pad, bottom: box.bottom + pad });
+      const mask = at ? { ...at, x: at.x - clip.x, y: at.y - clip.y } : { x: 0, y: 0, width: 0, height: 0 };
+      const shots = compareShots(focused, elsewhere, elsewhere, focused.equals(elsewhere) ? undefined : await this.shoot(clip), undefined, undefined, mask);
+      if (shots.changed) return true;
+      if (shots.noisy || shots.stuck) continue;
+      unseen = judged && unseen ? overlap(unseen, mask) : judged ? null : overlap(mask, { x: 0, y: 0, width: clip.width, height: clip.height });
+      judged = true;
+      if (!unseen) return false;
+    }
+    return null;
   }
 
   // --- One stop ---
@@ -936,6 +1085,9 @@ class KeyboardWalk {
         `Tab stop ${index} (${label}) looks the same with and without keyboard focus: no visible focus indicator was rendered.`, selector,
         "Add a :focus-visible style, e.g. `outline: 2px solid; outline-offset: 2px`, with at least 3:1 contrast against adjacent colors, and check an ancestor's overflow does not clip it.", seen.html);
     }
+    if (seen.inoperable) this.addIssue("keyboard-inoperable", "serious", "2.1.1 Keyboard",
+      `Tab stop ${index} (${label}) responds to mouse clicks, but nothing on the page handles key presses for it, so Enter and Space do nothing.`, selector,
+      'Use a <button type="button"> (or <a href> for navigation), which works with the keyboard by itself. If the element cannot change, handle keydown for Enter, and for Space unless it is a link.', seen.html, name);
     if (seen.small) this.addIssue("target-size", "serious", "2.5.8 Target Size (Minimum)",
       `Tab stop ${index} (${label}) is ${seen.small.width}×${seen.small.height}px and too close to another target; WCAG 2.2 asks for 24×24px or equivalent spacing.`, selector,
       "Increase the clickable area to at least 24×24px (44×44px recommended), or add spacing around it.", seen.html);
@@ -991,12 +1143,17 @@ class KeyboardWalk {
     if (this.startsMidPage) this.notes.push("The page starts with focus (or a #fragment target) part-way through, so the tab order is listed from there and then wraps to the top.");
     const repeats = new Map<string, number>();
     let wasOutside = false, checkedTrap = false;
-    let focus = await this.press("Tab");
+    /** How many stops there were when focus last left the document. */
+    let leftAfter = 0;
+    // Where a click made the page put focus is the first stop of what it opened, and may be gone once Tab moves on.
+    let focus = await call(main, "clickMovedFocus") ? await this.focusAsKeyboard() : null;
+    focus ??= await this.press("Tab");
     for (;;) {
       if (!focus) {
         // One pass outside the document is the browser UI, or an element that dropped focus. Two is the end.
         if (wasOutside) return "complete";
         wasOutside = true;
+        leftAfter = this.stops.length;
       } else if (!focus.seen) {
         if (this.stops.length >= MAX_STOPS || Date.now() > deadline) {
           this.notes.push(`The keyboard walk was capped after ${this.stops.length} tab stops; later controls were not walked.`);
@@ -1016,7 +1173,9 @@ class KeyboardWalk {
         }
       } else {
         const at = focus;
-        const cycle = this.stops.slice(this.stops.findIndex(s => s.key === at.key));
+        const first = this.stops.findIndex(s => s.key === at.key), cycle = this.stops.slice(first);
+        // Focus left the document on the way round, so nothing holds it. Earlier stops can be missing because what they were in closed.
+        if (leftAfter > first) return "complete";
         const inModal = at.inModal || cycle.some(s => this.stopsByKey.get(s.key)!.inModal);
         if (inModal) {
           const earlier = this.stops.length - cycle.length;
@@ -1048,19 +1207,38 @@ class KeyboardWalk {
 // Mouse-only controls
 // ---------------------------------------------------------------------------
 
-/** Tells each frame which elements have press listeners; only the DevTools protocol exposes addEventListener ones.
- *  False when there were too many to read them all. */
+/** Tells each frame which elements have press, focus and key listeners; only the DevTools protocol exposes addEventListener ones.
+ *  False when there were too many press listeners to read them all. */
 async function noteListeners(cdp: CDPSession): Promise<boolean> {
-  const { result } = await cdp.send("Runtime.evaluate", { expression: "document", objectGroup: "tabstop" });
-  const { listeners } = await cdp.send("DOMDebugger.getEventListeners", { objectId: result.objectId!, depth: -1, pierce: true });
-  const press = listeners.filter(l => /^(click|mousedown|pointerdown)$/.test(l.type) && l.backendNodeId);
-  await Promise.all(press.slice(0, MAX_LISTENERS).map(async l => {
-    const { object } = await cdp.send("DOM.resolveNode", { backendNodeId: l.backendNodeId, objectGroup: "tabstop" });
-    await cdp.send("Runtime.callFunctionOn", { objectId: object.objectId, arguments: [{ value: l.type }, l.handler?.objectId ? { objectId: l.handler.objectId } : { value: "" }],
+  const evaluate = async (expression: string) => (await cdp.send("Runtime.evaluate", { expression, objectGroup: "tabstop" })).result;
+  const of = async (objectId: string, depth?: number) => (await cdp.send("DOMDebugger.getEventListeners", { objectId, ...(depth ? { depth, pierce: true } : {}) })).listeners;
+  type Listener = Awaited<ReturnType<typeof of>>[number];
+  const inDocument = (await of((await evaluate("document")).objectId!, -1)).filter(l => l.backendNodeId);
+  const tell = async (objectId: string, l: Listener) => {
+    await cdp.send("Runtime.callFunctionOn", { objectId, arguments: [{ value: l.type }, l.handler?.objectId ? { objectId: l.handler.objectId } : { value: "" }],
       functionDeclaration: `function (type, handler) {
-        if (this instanceof Element && window.__tabstop) window.__tabstop.noteListener(this, type, typeof handler === "function" ? Function.prototype.toString.call(handler) : "");
+        const page = (this.ownerDocument ?? this).defaultView?.__tabstop ?? this.__tabstop, source = typeof handler === "function" ? Function.prototype.toString.call(handler) : "";
+        if (!page) return;
+        if (type.startsWith("key")) page.noteKeyListener(this, source);
+        else if (this instanceof Element) page.noteListener(this, type.replace("focusin", "focus"), source);
       }` });
-  }).map(p => p.catch(() => {}))); // a node may be gone by now
+  };
+  const tellAll = (some: Listener[]) => Promise.all(some.map(async l =>
+    tell((await cdp.send("DOM.resolveNode", { backendNodeId: l.backendNodeId, objectGroup: "tabstop" })).object.objectId!, l)).map(p => p.catch(() => {}))); // a node may be gone by now
+  const press = inDocument.filter(l => /^(click|mousedown|pointerdown)$/.test(l.type)), isKey = (l: Listener) => /^key(down|up|press)$/.test(l.type);
+  await tellAll(press.slice(0, MAX_LISTENERS));
+
+  // "Nothing handles keys here" can only be said when every listener was read, those on windows included.
+  const others = inDocument.filter(l => isKey(l) || /^focus(in)?$/.test(l.type));
+  if (press.length <= MAX_LISTENERS && others.length <= MAX_LISTENERS) try {
+    await tellAll(others);
+    const count = Number((await evaluate("window.__tabstop.windows().length")).value);
+    for (let i = 0; i < count; i++) {
+      const { objectId } = await evaluate(`window.__tabstop.windows()[${i}]`);
+      for (const l of await of(objectId!)) if (isKey(l)) await tell(objectId!, l);
+    }
+    await evaluate("window.__tabstop.windows().forEach(w => w.__tabstop.keyListenersKnown())");
+  } catch { /* then no control is reported as not handling keys */ }
   return press.length <= MAX_LISTENERS;
 }
 
@@ -1097,7 +1275,7 @@ function limitPerRule(issues: Issue[], notes: string[]): Issue[] {
 }
 
 /** axe and structure findings. Everything is read from the live page; a static copy is only a fallback for the part that failed. */
-async function auditContent(page: Page, cdp: CDPSession, frames: Frame[], url: string, assertAllowed: () => void, notes: string[]): Promise<{ issues: Issue[]; structure: AuditReport["structure"] }> {
+async function auditContent(page: Page, cdp: CDPSession, frames: Frame[], url: string, assertAllowed: () => void, notes: string[], component: boolean): Promise<{ issues: Issue[]; structure: AuditReport["structure"] }> {
   const facts = await call(page.mainFrame(), "structure").catch(() => null);
   const axeIssues = await runAxe(page, frames).catch(async () => {
     // axe can loop forever, e.g. on a form with a field named "parentNode". Stop it, or the page stays frozen for the walk too.
@@ -1106,7 +1284,8 @@ async function auditContent(page: Page, cdp: CDPSession, frames: Frame[], url: s
   });
   const html = facts && axeIssues ? "" : await page.content();
   assertAllowed();
-  if (facts && axeIssues) return { issues: [...pageFactIssues(facts, axeIssues), ...axeIssues], structure: facts };
+  const relevant = (found: Issue[]) => (component ? found.filter(i => !isPageRule(i)) : found);
+  if (facts && axeIssues) return { issues: relevant([...pageFactIssues(facts, axeIssues), ...axeIssues]), structure: facts };
 
   const copy = await auditHtml(html, url, page.url());
   if (!axeIssues) notes.push("axe-core could not run in the live page, so its checks ran on a static copy of the rendered HTML, without external stylesheets or shadow DOM: color contrast was not measured, and hidden content may be reported.");
@@ -1115,9 +1294,9 @@ async function auditContent(page: Page, cdp: CDPSession, frames: Frame[], url: s
   const replaced = new Set(["focus-visible", ...(axeIssues ? ["image-alt", "form-label", "accessible-name", "html-lang", "document-title"] : [])]);
   const own = copy.issues.filter(i => i.source === "tabstop" && !replaced.has(i.rule));
   const checks = axeIssues ?? copy.issues.filter(i => i.source === "axe");
-  if (!facts) return { issues: [...own, ...checks], structure: copy.structure };
+  if (!facts) return { issues: relevant([...own, ...checks]), structure: copy.structure };
   const elementChecks = own.filter(i => ["image-alt", "form-label", "accessible-name"].includes(i.rule) && !/data-tabstop-todo/.test(i.html ?? ""));
-  return { issues: [...pageFactIssues({ ...facts, placeholderOnly: [] }, checks), ...elementChecks, ...checks], structure: facts };
+  return { issues: relevant([...pageFactIssues({ ...facts, placeholderOnly: [] }, checks), ...elementChecks, ...checks]), structure: facts };
 }
 
 /** Reports what a mouse can use and Tab cannot. Whatever keeps this from being complete is said in the notes, never passed over. */
@@ -1147,22 +1326,26 @@ async function checkMouseOnly(walk: KeyboardWalk, frames: Frame[], complete: boo
 /** What there is to report so far. Set once the page's content has been audited, for a run that is cut short after that. */
 interface Progress { report?: () => AuditReport }
 
-async function auditPage(context: BrowserContext, url: string, guarded: boolean, runTimeoutMs: number, progress: Progress): Promise<AuditReport> {
-  const started = Date.now();
-  const { page, assertAllowed } = await openPage(context, url, guarded);
+async function auditPage(context: BrowserContext, url: string, guarded: boolean, runTimeoutMs: number, progress: Progress, setup: PageSetup, html?: string): Promise<AuditReport> {
+  const started = Date.now(), component = html !== undefined && !isWholePage(html);
+  // A component gets a doctype, or its styles would follow the rules for pages of the 1990s.
+  const { page, assertAllowed } = await openPage(context, url, guarded, setup, component ? `<!doctype html>${html}` : html);
   const main = page.mainFrame(), frames = await sameOriginFrames(page);
   const notes: string[] = [];
+  if (html !== undefined) notes.push("The HTML was loaded on its own, so stylesheets, scripts and images with relative addresses were missing.");
+  if (component) notes.push(COMPONENT_NOTE);
   const cdp = await context.newCDPSession(page);
-  const { issues, structure } = await auditContent(page, cdp, frames, url, assertAllowed, notes);
+  const { issues, structure } = await auditContent(page, cdp, frames, url, assertAllowed, notes, component);
 
-  const walk = new KeyboardWalk(page, cdp);
+  const walk = new KeyboardWalk(page, cdp, page.viewportSize() ?? VIEWPORT);
   let end: WalkEnd = "capped", mouseOnlyChecked = false;
   const report = (extra: string[] = []): AuditReport => {
     const all = [...notes];
     const kept = limitPerRule(walk.issues, all);
     if (walk.unmeasured) all.push(`Focus visibility could not be determined at ${walk.unmeasured} tab stop(s).`);
     return { ...buildReport({ target: url, mode: "browser", issues: [...issues, ...kept],
-      tabOrder: walk.stops.map(({ key: _key, ...stop }) => stop), structure, notes: [...all, ...walk.notes, ...extra] }), walkEnd: end, startsMidPage: walk.startsMidPage, mouseOnlyChecked };
+      tabOrder: walk.stops.map(({ key: _key, ...stop }) => stop), structure, notes: [...all, ...walk.notes, ...extra] }), walkEnd: end, startsMidPage: walk.startsMidPage, mouseOnlyChecked,
+      ...(setup.viewport || setup.waitFor || setup.click?.length ? { setup } : {}) };
   };
   progress.report = () => report([`The audit ran out of time after ${walk.stops.length} tab stop(s), so this report is incomplete. ${end === "capped" ? "Later controls were not walked, and not" : "Not"} every control was checked for mouse-only access.`]);
 
@@ -1199,7 +1382,15 @@ async function auditPage(context: BrowserContext, url: string, guarded: boolean,
 
 /** Real-browser audit: renders the page, runs axe-core in it, then physically tabs through it.
  *  Throws an Error with code "BROWSER_UNAVAILABLE" when no browser can be started. */
-export async function auditUrlBrowser(url: string, opts: AuditOptions = {}, { runTimeoutMs = RUN_TIMEOUT } = {}): Promise<AuditReport> {
+export async function auditUrlBrowser(url: string, opts: AuditOptions = {}, limits: { runTimeoutMs?: number } = {}): Promise<AuditReport> {
+  return auditInBrowser(url, opts, limits);
+}
+/** The same for HTML source. It gets no access to local files, and in guarded mode none to private addresses. */
+export async function auditHtmlBrowser(html: string, opts: AuditOptions = {}, target = "inline-html"): Promise<AuditReport> {
+  return { ...await auditInBrowser(INLINE_URL, opts, {}, html), target };
+}
+
+async function auditInBrowser(url: string, opts: AuditOptions, { runTimeoutMs = RUN_TIMEOUT }: { runTimeoutMs?: number }, html?: string): Promise<AuditReport> {
   const guarded = opts.allowPrivateNetwork === false;
   if (!(guarded ? /^https?:\/\//i : /^(https?|file):\/\//i).test(url)) throw new Error(`Only http(s) URLs${guarded ? "" : " and file: URLs"} can be audited: ${url}`);
   const playwright = await import("playwright-core").catch(() => null);
@@ -1210,10 +1401,11 @@ export async function auditUrlBrowser(url: string, opts: AuditOptions = {}, { ru
   let browser: Browser | undefined;
   try {
     browser = await launchBrowser(playwright.chromium, guard ? { proxy: { server: guard.url, bypass: "<-loopback>" }, args: GUARD_ARGS } : {});
-    const context = await browser.newContext({ viewport: VIEWPORT, acceptDownloads: false, ...(guard ? { serviceWorkers: "block" as const } : {}) });
+    const context = await browser.newContext({ viewport: opts.viewport ?? VIEWPORT, acceptDownloads: false, ...(guard ? { serviceWorkers: "block" as const } : {}) });
     const progress: Progress = {};
+    const setup: PageSetup = { ...(opts.viewport ? { viewport: opts.viewport } : {}), ...(opts.waitFor ? { waitFor: opts.waitFor } : {}), ...(opts.click?.length ? { click: opts.click } : {}) };
     const what = `Browser audit of ${url}`;
-    return await withTimeout(auditPage(context, url, guarded, runTimeoutMs, progress), runTimeoutMs, what)
+    return await withTimeout(auditPage(context, url, guarded, runTimeoutMs, progress, setup, html), runTimeoutMs, what)
       .catch(e => { if (e instanceof TimedOut && e.what === what && progress.report) return progress.report(); throw e; });
   } finally {
     if (browser) await withTimeout(browser.close(), 10_000, "Closing the browser").catch(() => {});

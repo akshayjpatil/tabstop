@@ -6,12 +6,14 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { auditHtml, auditUrl } from "./engine.js";
+import { compareTargets } from "./compare.js";
+import { auditSource, auditUrl } from "./engine.js";
 import { fixHtml } from "./fix.js";
 
 const jobs = {
   auditUrl,
-  auditHtml: async (html: string) => auditHtml(html),
+  auditSource,
+  compareTargets,
   fixHtml: async (html: string) => fixHtml(html),
 };
 export type JobName = keyof typeof jobs;
@@ -40,7 +42,7 @@ export function isolatedRunner({ max = 2, maxQueued = 10, timeoutMs = 130_000, m
     } else active++;
     try {
       if (signal?.aborted) throw cancelled();
-      return await inChild(name, args, timeoutMs, memoryMb, signal);
+      return await inChild(name, args, name === "compareTargets" ? 2 * timeoutMs : timeoutMs, memoryMb, signal);
     } finally {
       const next = waiting.shift();
       if (next) next(); else active--;

@@ -4,7 +4,7 @@ import { parse } from "parse5";
 import { fetchPage } from "./net.js";
 import type { AuditOptions, AuditReport, Issue, Severity, TabStop } from "./types.js";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 const SEVERITY_ORDER: Record<Severity, number> = { critical: 0, serious: 1, moderate: 2, minor: 3 };
 const sev = (impact?: string | null): Severity =>
   impact === "critical" ? "critical" : impact === "serious" ? "serious" : impact === "moderate" ? "moderate" : "minor";
@@ -544,8 +544,12 @@ export const AXE_OPTIONS = {
 const PAGE_RULES = new Set(["html-lang", "document-title", "heading-h1", "landmark-main"]);
 const AXE_PAGE_RULES = { "html-has-lang": { enabled: false }, "document-title": { enabled: false }, bypass: { enabled: false } };
 
+/** A finding from either checker that only makes sense for a whole page. */
+export const isPageRule = (i: Issue) => PAGE_RULES.has(i.rule) || (i.source === "axe" && Object.hasOwn(AXE_PAGE_RULES, i.rule));
+export const COMPONENT_NOTE = "This HTML has no doctype or <html> tag, so it was audited as a component: page title, language, <h1> and <main> were not checked.";
+
 /** Whether the source is a page of its own: it has a doctype, or writes out <html>, <head> or <body>. */
-function isWholePage(html: string): boolean {
+export function isWholePage(html: string): boolean {
   const nodes: any[] = parse(html, { sourceCodeLocationInfo: true }).childNodes;
   const root = nodes.find(n => n.nodeName === "html");
   return nodes.some(n => n.nodeName === "#documentType") || [root, ...(root?.childNodes ?? [])].some(n => n?.sourceCodeLocation?.startTag && /^(html|head|body)$/.test(n.nodeName));
@@ -669,39 +673,58 @@ export async function auditHtml(html: string, target = "inline-html", url?: stri
     const facts = page.facts();
     const own = withoutAxeDuplicates([...structureFindings(facts).filter(f => wholePage || !PAGE_RULES.has(f.issue.rule)), ...domChecks(page)], axeRun.elements);
     return buildReport({ target, mode: "dom", issues: [...own, ...axeRun.issues], structure: facts, tabOrder: describeTabStops(page),
-      notes: [...domModeNotes(page), ...(wholePage ? [] : ["This HTML has no doctype or <html> tag, so it was audited as a component: page title, language, <h1> and <main> were not checked."]), ...axeRun.notes] });
+      notes: [...domModeNotes(page), ...(wholePage ? [] : [COMPONENT_NOTE]), ...axeRun.notes] });
   } finally { dom.window.close(); }
 }
 
 /** Runs the Playwright adapter. Returns the reason instead of a report when no browser can be started. */
-async function tryBrowser(url: string, opts: AuditOptions): Promise<{ report: AuditReport } | { unavailable: string }> {
+async function tryBrowser(audit: (adapter: typeof import("./browser.js")) => Promise<AuditReport>): Promise<{ report: AuditReport } | { unavailable: string }> {
   const firstLine = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0].trim();
   let adapter: typeof import("./browser.js");
   try { adapter = await import("./browser.js"); } // playwright-core is optional and may be missing
   catch (e) { return { unavailable: firstLine(e) }; }
-  try { return { report: await adapter.auditUrlBrowser(url, opts) }; }
+  try { return { report: await audit(adapter) }; }
   catch (e) {
     if ((e as { code?: string })?.code === "BROWSER_UNAVAILABLE") return { unavailable: firstLine(e) };
     throw e; // the browser ran but the page failed: that is a result, not a reason to fall back
   }
 }
 
+/** The report from a real browser, or null when the mode allows doing without one; `notes` then says why. */
+async function browserReport(opts: AuditOptions, notes: string[], audit: Parameters<typeof tryBrowser>[0]): Promise<AuditReport | null> {
+  const mode = opts.mode ?? "auto", needsBrowser = !!(opts.viewport || opts.waitFor || opts.click?.length);
+  if (mode === "dom") {
+    if (needsBrowser) throw new Error("Setting a viewport, waiting for an element and clicking need browser mode.");
+    return null;
+  }
+  const result = await tryBrowser(audit);
+  if ("report" in result) return result.report;
+  // Falling back would check the page in another state than the one asked for.
+  if (mode === "browser" || needsBrowser) throw new Error(`${mode === "browser" ? "Browser mode was requested" : "This needs a browser"}, but no browser could be started: ${result.unavailable}`);
+  notes.push(`Browser mode was not used, so this is a DOM-only audit: ${result.unavailable}`);
+  return null;
+}
+
 export async function auditUrl(url: string, opts: AuditOptions = {}): Promise<AuditReport> {
-  const mode = opts.mode ?? "auto";
   const notes: string[] = [];
   if (/^\s*file:/i.test(url)) {
     if (opts.allowPrivateNetwork === false) throw new Error("Blocked: a file: URL is not a public address.");
-    if (mode !== "browser") throw new Error("file: URLs can only be audited in browser mode.");
+    if ((opts.mode ?? "auto") !== "browser") throw new Error("file: URLs can only be audited in browser mode.");
   }
-  if (mode !== "dom") {
-    const result = await tryBrowser(url, opts);
-    if ("report" in result) return result.report;
-    if (mode === "browser")
-      throw new Error(`Browser mode was requested but no browser could be started: ${result.unavailable}`);
-    notes.push(`Browser mode was not used, so this is a DOM-only audit: ${result.unavailable}`);
-  }
+  const measured = await browserReport(opts, notes, adapter => adapter.auditUrlBrowser(url, opts));
+  if (measured) return measured;
   const { html, finalUrl } = await fetchPage(url, { allowPrivateNetwork: opts.allowPrivateNetwork });
   const report = await auditHtml(html, url, finalUrl || url);
+  report.notes.unshift(...notes);
+  return report;
+}
+
+/** Audits HTML source in the mode asked for. auditHtml is the DOM-only form. */
+export async function auditSource(html: string, opts: AuditOptions = {}, target = "inline-html"): Promise<AuditReport> {
+  const notes: string[] = [];
+  const measured = await browserReport(opts, notes, adapter => adapter.auditHtmlBrowser(html, opts, target));
+  if (measured) return measured;
+  const report = await auditHtml(html, target);
   report.notes.unshift(...notes);
   return report;
 }

@@ -15,6 +15,9 @@ jobs:
           pages: |
             public/index.html
           root: public
+          # To compare what a menu holds, open it first. Use one step per state:
+          # click: "#menu-button"
+          # viewport: 390x844
           # For built sites, build both versions yourself (or use preview URLs) and pass:
           # before: https://example.com/
           # after: https://preview.example.com/

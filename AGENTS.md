@@ -23,7 +23,7 @@ a real browser, so a keyboard walk alone is not unique to tabstop. tabstop's
 differentiators, in priority order:
 
 1. **Keyboard-walkthrough evidence** — real Tab sequence, visible focus
-   detection, focus traps/skips, positive-tabindex order. v0.2 adds a
+   detection, focus traps/skips, positive-tabindex order, plus a
    before-and-after check of this walk on pull requests (`tabstop diff` and
    the GitHub Action).
 2. **Deterministic applied fixes in the free core** — Deque paywalls remediation.
@@ -39,7 +39,7 @@ differentiators, in priority order:
   selector, concrete fix per issue, and Notes on what was not measured; JSON +
   markdown reports (`src/report.ts`, shared shapes in `src/types.ts`).
 - `src/browser.ts` — optional Playwright adapter: runs axe in the real page,
-  presses Tab, and adds `keyboard-trap` (2.1.2), `keyboard-unreachable` (2.1.1),
+  presses Tab, and adds `keyboard-trap` (2.1.2), `keyboard-unreachable` and `keyboard-inoperable` (2.1.1),
   `focus-obscured` (2.4.11), `modal-focus-escape` (2.4.3), measured focus-visible and target-size.
   Playwright is an **optional dependency**; DOM mode (fetch + jsdom) is the
   always-working fallback. Never make Playwright required.
@@ -52,7 +52,10 @@ differentiators, in priority order:
   keyboard walks. `action.yml` + `scripts/action.mjs` run it on pull requests.
 - `src/mcp.ts` — MCP server, stdio + stateless Streamable HTTP (`$PORT/mcp`,
   `/health`). Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`,
-  `suggest_fixes`, `list_standards`.
+  `keyboard_diff`, `suggest_fixes`, `list_standards`.
+- `src/setup.ts` — page state options (`viewport`, `waitFor`, `click`; `PageSetup` in
+  `src/types.ts`), shared by the CLI, MCP tools and Action. They need a browser: never
+  fall back to DOM mode when one is set.
 - `src/standards.ts` — standards and mandates, and which criteria each
   references. Update `lastChecked` and `docs/standards.md` with any change.
   Never turn the mapping into a pass/fail verdict.
@@ -61,7 +64,7 @@ differentiators, in priority order:
 - `src/jobs.ts` — runs the MCP server's audits (stdio and HTTP) in time- and memory-limited child
   processes that are fully cleaned up.
 - `src/cli.ts` — `tabstop audit <url|file> [--mode auto|dom|browser] [--json]
-  [--fix] [--min-score N]`, `tabstop diff <before> <after>`, `tabstop mcp [--http]`. URLs default to `auto`, local
+  [--fix] [--min-score N] [--click S] [--wait-for S] [--viewport WxH]`, `tabstop diff <before> <after>`, `tabstop mcp [--http]`. URLs default to `auto`, local
   files to `dom`. Exit 0 pass, 1 gate failed, 2 usage/error.
 - `src/net.ts` — network guard: the HTTP server refuses private-network
   addresses unless `TABSTOP_ALLOW_PRIVATE_NETWORK=1`; stdio and CLI allow them.
@@ -135,9 +138,10 @@ node dist/cli.js audit https://example.com --json
 ## Roadmap (in order)
 
 1. Publish v0.1: npm, MCP Registry, Gemini topic, Glama, cursor.directory.
-2. v0.2 (shipped): before-and-after keyboard check on pull requests
-   (`tabstop diff` and the GitHub Action). Keylens is only used to compare
-   results, not as a dependency.
+2. v0.2: keyboard checks of menus, dialogs and phone layouts, controls that keys
+   do not work, and `keyboard_diff` for agents. See `CHANGELOG.md`. The
+   before-and-after check itself shipped in 0.1.0. Keylens is only used to
+   compare results, not as a dependency.
 3. Reviewed listings: OpenAI plugin directory, Claude directory, Cursor
    Marketplace, GitHub MCP Registry, Docker MCP Catalog, Cline.
 4. Public HTTPS remote MCP host (Dockerfile ready) — unlocks ChatGPT,

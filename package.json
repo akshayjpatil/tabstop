@@ -1,6 +1,6 @@
 {
   "name": "tabstop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "mcpName": "io.github.akshayjpatil/tabstop",
   "description": "The accessibility agent that tabs through your page. Scanners check your DOM; tabstop checks your tab order. MCP server + Agent Skill for ChatGPT, Claude, Copilot, Perplexity, Cursor, Gemini and every MCP client.",
   "type": "module",

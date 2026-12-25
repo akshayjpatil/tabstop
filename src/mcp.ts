@@ -6,19 +6,31 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { diffFailures, toDiffMarkdown } from "./diff.js";
 import { VERSION } from "./engine.js";
 import { runInProcess, isolatedRunner, type RunJob } from "./jobs.js";
 import { toMarkdown } from "./report.js";
 import { STANDARDS, standardsToMarkdown, withStandard } from "./standards.js";
-import type { AuditReport } from "./types.js";
+import { parseViewport } from "./setup.js";
+import type { AuditReport, PageSetup } from "./types.js";
 
-const KEYBOARD_RULES = new Set(["keyboard-trap", "keyboard-unreachable", "focus-obscured", "modal-focus-escape", "focus-visible", "positive-tabindex"]);
+const KEYBOARD_RULES = new Set(["keyboard-trap", "keyboard-unreachable", "focus-obscured", "modal-focus-escape", "focus-visible", "positive-tabindex", "keyboard-inoperable"]);
 const httpUrl = z.url({ protocol: /^https?$/, error: "url must be an absolute http:// or https:// URL" });
 const format = z.enum(["markdown", "json"]).default("markdown");
 const mode = z.enum(["auto", "dom", "browser"]).default("auto")
   .describe("auto: use a real browser when one is available, else static DOM analysis. dom: never start a browser. browser: fail if no browser is available.");
 const standard = z.enum(STANDARDS.map(s => s.id) as [string, ...string[]]).optional()
   .describe("Mark which findings a standard or mandate references. See list_standards. Not a compliance verdict.");
+const html = z.string().describe("HTML source: a whole page or a component. Relative stylesheets and scripts are not loaded, so inline what matters.");
+/** What to do before the page is checked. Same names in every tool. */
+const setupShape = {
+  viewport: z.string().optional().describe("Browser window size as WIDTHxHEIGHT, e.g. 390x844 to check the mobile layout. Default 1280x800. Needs a browser."),
+  wait_for: z.string().min(1).optional().describe("CSS selector of an element to wait for, when content loads late. Needs a browser."),
+  click: z.array(z.string().min(1)).max(10).optional().describe("CSS selectors of elements to click first, in order, e.g. to open a menu or dialog and check what is in it. Each must match exactly one element. Needs a browser."),
+};
+type SetupArgs = { viewport?: string; wait_for?: string; click?: string[] };
+const toSetup = ({ viewport, wait_for, click }: SetupArgs): PageSetup => ({
+  ...(viewport ? { viewport: parseViewport(viewport, "viewport") } : {}), ...(wait_for ? { waitFor: wait_for } : {}), ...(click?.length ? { click } : {}) });
 const render = (r: AuditReport, format: string, id?: string) => {
   const report = id ? withStandard(r, id) : r;
   return format === "json" ? JSON.stringify(report, null, 2) : toMarkdown(report);
@@ -44,26 +56,28 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess }: 
       return failure(`${what} failed: ${reason}`);
     }
   };
-  // Every tool returns text and changes nothing; only the url tools reach outside this process.
+  // Every tool returns text and changes nothing; only those that can load a page in a browser reach outside this process.
   const annotations = (openWorldHint: boolean) => ({ readOnlyHint: true, destructiveHint: false, openWorldHint });
 
   server.registerTool("audit_url", {
     title: "Audit a URL for accessibility",
     description: "Audit a live web page for WCAG 2.2 AA issues: axe-core violations, keyboard tab order, focus visibility, headings, landmarks, labels, alt text. Returns a markdown report with score, severity, WCAG criterion, selector, and a concrete fix per issue. Set format=json for structured output.",
-    inputSchema: { url: httpUrl, format, mode, standard },
+    inputSchema: { url: httpUrl, format, mode, standard, ...setupShape },
     annotations: annotations(true),
-  }, ({ url, format, mode, standard }, { signal }) => attempt(`Audit of ${url}`, async () => {
-    const r = await run("auditUrl", [url, { mode, allowPrivateNetwork }], signal);
+  }, ({ url, format, mode, standard, ...setup }, { signal }) => attempt(`Audit of ${url}`, async () => {
+    const r = await run("auditUrl", [url, { mode, allowPrivateNetwork, ...toSetup(setup) }], signal);
     return render(r, format, standard);
   }));
 
   server.registerTool("audit_html", {
     title: "Audit an HTML string for accessibility",
-    description: "Audit raw HTML (e.g. a component's rendered output or a file's contents) for WCAG 2.2 AA issues with fixes. Returns markdown or JSON.",
-    inputSchema: { html: z.string(), format, standard },
-    annotations: annotations(false),
-  }, ({ html, format, standard }, { signal }) => attempt("Audit", async () => {
-    const r = await run("auditHtml", [html], signal);
+    description: "Audit raw HTML (e.g. a component's rendered output or a file's contents) for WCAG 2.2 AA issues with fixes. mode=browser renders it, runs its scripts and presses Tab through it; the default is static analysis. Returns markdown or JSON.",
+    inputSchema: { html, format, standard, ...setupShape, mode: z.enum(["auto", "dom", "browser"]).optional()
+      .describe("dom (the default): static analysis. browser: render it in a real browser; fail if none is available, and the default when viewport, wait_for or click is given. auto: a browser when one is available, else dom.") },
+    annotations: annotations(true),
+  }, ({ html, format, standard, mode, ...rest }, { signal }) => attempt("Audit", async () => {
+    const setup = toSetup(rest);
+    const r = await run("auditSource", [html, { mode: mode ?? (Object.keys(setup).length ? "browser" : "dom"), allowPrivateNetwork, ...setup }], signal);
     return render(r, format, standard);
   }));
 
@@ -76,13 +90,14 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess }: 
 
   server.registerTool("keyboard_walkthrough", {
     title: "Keyboard tab-order walkthrough",
-    description: "Return the exact sequence a keyboard user tabs through on a URL or HTML string (give exactly one), flagging positive tabindex, unnamed stops, and (in browser mode) stops with no visible focus indicator, followed by the keyboard issues found. mode applies to url only; html is always analysed statically.",
-    inputSchema: { url: httpUrl.optional(), html: z.string().optional(), mode },
+    description: "Return the exact sequence a keyboard user tabs through on a URL or HTML string (give exactly one), flagging positive tabindex, unnamed stops, and (in browser mode) stops with no visible focus indicator, followed by the keyboard issues found. Set click to open a menu or dialog first and walk that.",
+    inputSchema: { url: httpUrl.optional(), html: html.optional(), mode, ...setupShape },
     annotations: annotations(true),
-  }, async ({ url, html, mode }, { signal }) => {
+  }, async ({ url, html, mode, ...setup }, { signal }) => {
     if ((url === undefined) === (html === undefined)) return failure("Provide exactly one of url or html.");
     return attempt("Keyboard walkthrough", async () => {
-      const r = url !== undefined ? await run("auditUrl", [url, { mode, allowPrivateNetwork }], signal) : await run("auditHtml", [html!], signal);
+      const opts = { mode, allowPrivateNetwork, ...toSetup(setup) };
+      const r = url !== undefined ? await run("auditUrl", [url, opts], signal) : await run("auditSource", [html!, opts], signal);
       const stops = r.tabOrder.map(t => `${t.index}. ${t.selector}${t.name ? ` "${t.name}"` : " (no accessible name!)"}${t.tabindex !== null && t.tabindex > 0 ? ` tabindex=${t.tabindex} (positive — breaks order)` : ""}${t.focusVisible === false ? " — NO VISIBLE FOCUS" : ""}`);
       const issues = r.issues.filter(i => KEYBOARD_RULES.has(i.rule)).map(i => `- [${i.severity}] ${i.rule} at ${i.selector}: ${i.message} Fix: ${i.fix}`);
       return [
@@ -91,6 +106,20 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess }: 
         "", `Keyboard issues found: ${issues.length}`, ...issues,
         ...(r.notes.length ? ["", "Notes:", ...r.notes.map(n => `- ${n}`)] : []),
       ].join("\n");
+    });
+  });
+
+  server.registerTool("keyboard_diff", {
+    title: "Compare keyboard access before and after a change",
+    description: "Tab through two versions of a page in a real browser and report what a keyboard user lost: tab stops that are gone, reordered, trapped or without visible focus, and controls that now only a mouse can use. Use it after changing markup, styles or scripts, to check that the change did not break keyboard access. Give each version as a URL or as HTML source. Needs a browser.",
+    inputSchema: { before_url: httpUrl.optional(), before_html: html.optional(), after_url: httpUrl.optional(), after_html: html.optional(), format, ...setupShape },
+    annotations: annotations(true),
+  }, async ({ before_url, before_html, after_url, after_html, format, ...setup }, { signal }) => {
+    if ((before_url === undefined) === (before_html === undefined)) return failure("Provide exactly one of before_url or before_html.");
+    if ((after_url === undefined) === (after_html === undefined)) return failure("Provide exactly one of after_url or after_html.");
+    return attempt("Keyboard comparison", async () => {
+      const diff = await run("compareTargets", [before_url ?? { html: before_html! }, after_url ?? { html: after_html! }, { allowPrivateNetwork, ...toSetup(setup) }], signal);
+      return format === "json" ? JSON.stringify({ ...diff, failed: diffFailures(diff) }, null, 2) : toDiffMarkdown(diff);
     });
   });
 

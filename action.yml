@@ -13,7 +13,13 @@ inputs:
   base:
     description: Commit, branch or tag to compare pages with. Default is where the pull request left its base branch.
   fail-on:
-    description: "Comma-separated: lost, trapped, focus, unreachable, reordered, incomplete, added, or none. Default is all but added."
+    description: "Comma-separated: lost, trapped, focus, unreachable, inoperable, reordered, incomplete, added, or none. Default is all but added."
+  click:
+    description: CSS selectors of elements to click first in both versions, one per line, for example to open a menu.
+  wait-for:
+    description: CSS selector of an element to wait for in both versions before anything else.
+  viewport:
+    description: Browser window size, such as 390x844 for a phone layout. Default is 1280x800.
 outputs:
   failed:
     description: Comma-separated kinds that failed the check. Empty when it passed.
@@ -38,6 +44,9 @@ runs:
         INPUT_AFTER: ${{ inputs.after }}
         INPUT_BASE: ${{ inputs.base }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_CLICK: ${{ inputs.click }}
+        INPUT_WAIT_FOR: ${{ inputs.wait-for }}
+        INPUT_VIEWPORT: ${{ inputs.viewport }}
       run: |
         export TABSTOP_CHROMIUM_PATH="${TABSTOP_CHROMIUM_PATH:-$(command -v google-chrome || true)}"
         node "$ACTION_PATH/scripts/action.mjs"

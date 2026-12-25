@@ -2,6 +2,6 @@
   "name": "tabstop-marketplace",
   "owner": { "name": "Akshay Patil", "url": "https://github.com/akshayjpatil" },
   "plugins": [
-    { "name": "tabstop", "source": "./", "description": "The accessibility agent that tabs through your page.", "version": "0.1.0" }
+    { "name": "tabstop", "source": "./", "description": "The accessibility agent that tabs through your page.", "version": "0.2.0" }
   ]
 }

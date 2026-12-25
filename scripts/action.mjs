@@ -8,6 +8,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, relative, resolve, sep } from "node:path";
 import { compareTargets } from "../dist/compare.js";
+import { parseViewport } from "../dist/setup.js";
 import { DEFAULT_FAIL_ON, diffFailures, FAIL_KINDS, toDiffMarkdown } from "../dist/diff.js";
 
 const input = name => (process.env[`INPUT_${name}`] ?? "").trim();
@@ -48,6 +49,13 @@ function failOn() {
   const unknown = kinds.find(k => !FAIL_KINDS.includes(k));
   if (unknown !== undefined || !kinds.length) throw new Error(`fail-on takes ${FAIL_KINDS.join(", ")} or none, not "${unknown ?? value}".`);
   return kinds;
+}
+
+const lines = name => input(name).split("\n").map(s => s.trim()).filter(Boolean);
+/** The state to bring both versions of every page into before comparing them. */
+function pageSetup() {
+  const viewport = input("VIEWPORT"), waitFor = input("WAIT_FOR"), click = lines("CLICK");
+  return { ...(viewport ? { viewport: parseViewport(viewport, "viewport") } : {}), ...(waitFor ? { waitFor } : {}), ...(click.length ? { click } : {}) };
 }
 
 const git = (...args) => execFileSync("git", ["-C", workspace, ...args], { stdio: ["ignore", "pipe", "pipe"] }).toString().trim();
@@ -103,7 +111,7 @@ function publish(markdown) {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`);
 }
 async function compare(before, after, label, kinds) {
-  const diff = await compareTargets(before, after);
+  const diff = await compareTargets(before, after, pageSetup());
   // The local server's address means nothing to a reader.
   if (label) { diff.before.target = `${label} (base)`; diff.after.target = `${label} (this change)`; }
   publish(toDiffMarkdown(diff, { label, failOn: kinds }));
@@ -147,7 +155,8 @@ async function comparePages(pages, kinds) {
 
 async function main() {
   const kinds = failOn();
-  const pages = input("PAGES").split("\n").map(s => s.trim()).filter(Boolean);
+  pageSetup(); // fail on a bad value before any work is done
+  const pages = lines("PAGES");
   const before = input("BEFORE"), after = input("AFTER");
   if (pages.length ? before || after : !(before && after)) throw new Error("Give either pages, or both before and after.");
   if (pages.length) await comparePages(pages, kinds);

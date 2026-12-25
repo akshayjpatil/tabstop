@@ -43,7 +43,7 @@ for a package that already exists:
    default). npm drops the setting if nothing is published with it in 2 days.
 3. For each release, set the new version in `package.json`,
    `package-lock.json` and every manifest (`npm run check:manifests` lists what
-   is left), commit, then `git tag v0.1.1 && git push origin main v0.1.1`.
+   is left), date its section in `CHANGELOG.md`, commit, then `git tag v0.2.0 && git push origin main v0.2.0`.
 
 ## Tier 2 — reviewed marketplaces (days–weeks)
 
@@ -93,8 +93,8 @@ under Docker's default seccomp profile, so the container is the isolation
 boundary for untrusted pages: drop capabilities, limit memory and processes,
 mount no secrets.
 
-v0.1 remote is unauthenticated and stateless — fine for a public read-only
-auditor; add OAuth (dynamic client registration) in v0.2 before any
+The remote server is unauthenticated and stateless — fine for a public read-only
+auditor; add OAuth (dynamic client registration) before any
 write-capable tool ships. SSRF note: audit_url fetches arbitrary URLs.
 The HTTP server refuses private-network addresses unless
 `TABSTOP_ALLOW_PRIVATE_NETWORK=1`; still keep it behind egress rules

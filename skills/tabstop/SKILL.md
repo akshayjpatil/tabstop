@@ -4,7 +4,7 @@ description: Audit web pages and HTML for accessibility (WCAG 2.2 AA) — keyboa
 license: MIT
 metadata:
   author: Akshay Patil
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 # tabstop — the accessibility agent that tabs through your page
@@ -18,7 +18,7 @@ with severity, WCAG criterion, element selector, and a suggested fix.
 ## Modes
 
 - **browser** — measured: real Tab sequence, `keyboard-trap` (2.1.2),
-  `keyboard-unreachable` (2.1.1), `focus-obscured` (2.4.11), focus visibility,
+  `keyboard-unreachable` and `keyboard-inoperable` (2.1.1), `focus-obscured` (2.4.11), focus visibility,
   target size, and contrast. Needs Chromium (`TABSTOP_CHROMIUM_PATH`).
 - **dom** — no browser: tab order is predicted from markup, and contrast and
   the measured keyboard checks are absent.
@@ -33,8 +33,10 @@ keyboard questions.
 If the tabstop MCP server is connected, prefer its tools:
 
 - `audit_url` — audit a live page. Args: `url`, optional `format` (`markdown` | `json`), `mode` (`auto` | `dom` | `browser`).
-- `audit_html` — audit raw HTML (rendered component output, a file's contents).
+- `audit_html` — audit raw HTML (rendered component output, a file's contents). Static by default; `mode: "browser"` renders it and presses Tab.
 - `keyboard_walkthrough` — the tab sequence only, for a `url` or `html`; optional `mode`.
+- `keyboard_diff` — tab through two versions of a page (`before_url` or `before_html`,
+  `after_url` or `after_html`) and list what keyboard users lost. Needs a browser.
 - `suggest_fixes` — apply safe deterministic fixes to HTML. Returns fixed source
   plus what changed and what still needs a human. JSX is left untouched with a TODO.
 
@@ -43,6 +45,10 @@ If the tabstop MCP server is connected, prefer its tools:
   user's organization operates and what kind it is before picking one. The
   report marks findings the standard references; it is not a compliance
   verdict or legal advice, so never say a page passes a law.
+
+The tools that load a page also take `click` (selectors to click first, e.g. to open a
+menu or dialog), `wait_for` and `viewport` (e.g. `390x844`). A page is otherwise checked
+only as it loads, so use `click` for anything that starts closed.
 
 The HTTP server refuses private-network addresses unless
 `TABSTOP_ALLOW_PRIVATE_NETWORK=1`; stdio and the CLI allow them.
@@ -57,6 +63,8 @@ npx -y tabstop audit page.html --mode browser      # measure a local file
 npx -y tabstop audit page.html --json             # structured JSON
 npx -y tabstop audit page.html --fix              # safe fixes in place
 npx -y tabstop audit https://example.com --min-score 90   # CI gate
+npx -y tabstop audit https://example.com --click "#menu"  # open a menu first
+npx -y tabstop diff before.html after.html                # what keyboard users lost
 ```
 
 Exit codes: 0 passed, 1 gate failed, 2 usage or runtime error.
@@ -73,7 +81,8 @@ Exit codes: 0 passed, 1 gate failed, 2 usage or runtime error.
 4. **Never invent content.** Alt text, labels, and link text need human
    meaning. tabstop flags them as TODO — ask the user or write descriptive
    text from visible context; never ship `alt="image"` or `aria-label="button"`.
-5. **Re-audit** after fixes and report the before/after score. Note honestly
+5. **Re-audit** after fixes and report the before/after score. After changing markup,
+   styles or scripts, run `keyboard_diff` to check that nothing was lost for keyboard users. Note honestly
    that automated checks cover only part of WCAG — recommend a
    manual keyboard + screen-reader pass for anything user-facing.
 

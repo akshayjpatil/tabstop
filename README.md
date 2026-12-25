@@ -31,6 +31,7 @@ npx -y tabstop audit page.html --mode browser                # measure a local f
 npx -y tabstop audit page.html --json                        # structured JSON
 npx -y tabstop audit page.html --fix                         # safe fixes, in place
 npx -y tabstop audit https://example.com --min-score 90      # CI gate
+npx -y tabstop audit https://example.com --click "#menu"     # open a menu first, then check
 ```
 
 MCP client config:
@@ -59,15 +60,35 @@ node dist/cli.js audit test/fixtures/inaccessible.html --mode browser   # demo
 | Needs Chromium | No | Yes |
 | Tab order | Predicted from the markup | Measured by pressing Tab |
 | Contrast | Not measured | axe-core, on the rendered page |
-| Keyboard trap (2.1.2), unreachable control (2.1.1), obscured focus (2.4.11) | Not measured | Checked |
+| Keyboard trap (2.1.2), control Tab cannot reach or keys cannot use (2.1.1), obscured focus (2.4.11) | Not measured | Checked |
 | Focus visibility, target size (2.5.8) | Source heuristic for `outline:none` only | Measured |
+
+HTML passed to the MCP tools can be checked in either mode too. In a browser it
+is loaded on its own, without its relative stylesheets and scripts.
 
 Each report has a Notes section saying what was not measured. Check the report's
 mode before reading anything into a missing finding.
 
+### Menus, dialogs and phone layouts
+
+A page is checked as it loads. To check another state, bring it there first:
+
+```bash
+npx -y tabstop audit https://example.com --click "#menu-button"             # what the menu holds
+npx -y tabstop audit https://example.com --viewport 390x844 --click "#nav"  # the phone layout's menu
+npx -y tabstop audit https://example.com --wait-for ".results"              # content that loads late
+```
+
+`--click` can be repeated and clicks in the order given; each selector must match
+one element. These options need a browser, and `tabstop diff` applies them to both
+versions. If a step cannot be done, the run stops with exit code `2`.
+
 ## What it checks
 
 - **Keyboard** — the table above, plus positive-`tabindex` hijacks and unnamed stops.
+  A custom control that Tab reaches but Enter and Space do not work is reported when
+  nothing from the control up to the window listens for keys. A page-wide key listener
+  could be what handles them, so on such pages this is not reported: try it by hand.
 - **axe-core** WCAG 2.0/2.1/2.2 A+AA rules (roles, ARIA, names, contrast in browser mode…).
 - **Structure** — heading order, `<h1>`, landmarks, page title, `lang`. HTML without a doctype, `<html>`, `<head>` or `<body>`
   is audited as a component, so the page-level ones (title, `lang`, `<h1>`, `<main>`) are skipped, and the Notes say so.
@@ -81,11 +102,12 @@ triage number, not a measure of conformance.
 `tabstop diff <before> <after>` tabs through two versions of a page (URLs or
 HTML files) in a real browser and reports tab stops that were lost, added,
 reordered, trapped, or are without visible focus, and new controls only a mouse
-can use. It exits `1` on any of these except added stops (`--fail-on` changes
+can use: those Tab cannot reach, and those where Enter and Space do nothing. It exits `1` on any of these except added stops (`--fail-on` changes
 that). It exits `2` if nothing was found but only part of the page could be
 checked: the walk gave up, a trap or open dialog held it, or not every control
 could be checked for mouse-only access. A site that always opens a dialog on load
-needs `--fail-on` without `incomplete`. The report's headline describes the page
+needs `--fail-on` without `incomplete`, or a `--click` that dismisses it.
+A dialog that `--click` opened in both versions counts as fully compared. The report's headline describes the page
 whatever `--fail-on` leaves out; its `Check:` line gives the result. A problem in a
 part the old version's walk did not reach is listed as not compared and does not fail.
 
@@ -98,8 +120,9 @@ three tab stops that are gone.
 
 Controls are matched by name, id and position. A control whose text changed is
 reported as renamed only if it keeps its id, link target or field name;
-otherwise it shows as one lost and one added. A control inside a menu that closes when focus
-leaves can be counted as visibly focused because the menu itself changes.
+otherwise it shows as one lost and one added. A control in a menu that closes when focus
+leaves is judged by moving focus to its neighbours; if it has none, its focus
+visibility is reported as not measured.
 
 ## Standards and mandates
 
@@ -159,8 +182,8 @@ flowchart LR
   M --> FIX
 ```
 
-Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`, `suggest_fixes`,
-`list_standards`.
+Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`, `keyboard_diff`,
+`suggest_fixes`, `list_standards`.
 
 ## Install per platform
 
@@ -192,17 +215,18 @@ the hosting notes in [`PUBLISHING.md`](PUBLISHING.md) first.
 
 [`examples/keyboard-diff.yml`](examples/keyboard-diff.yml) fails a PR that
 breaks keyboard access, using this repo's GitHub Action (`action.yml`). The
-report is written to the job summary. The action runs the page's scripts, so use
+report is written to the job summary. Its `click`, `wait-for` and `viewport` inputs
+work like the command line options above. The action runs the page's scripts, so use
 it on `pull_request`, not `pull_request_target`.
 
 [`examples/pr-audit.yml`](examples/pr-audit.yml) fails a PR on a low score.
 This repo runs its tests and audits its own fixture in
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
+See [`CHANGELOG.md`](CHANGELOG.md) for what each version added.
+
 ## Roadmap
 
-- v0.2: before-and-after keyboard check on pull requests (`tabstop diff` and the
-  GitHub Action).
 - Later: hosted remote MCP with OAuth (DCR) for one-click ChatGPT/Perplexity;
   screen-reader announcement simulation; JSX/TSX source fixes with AST; PR
   review comments (GitHub App); component-level Storybook audits.
