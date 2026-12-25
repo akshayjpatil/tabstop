@@ -91,11 +91,11 @@ export function fixHtml(source: string): FixResult {
         const text = `aria-label="${escapeAttribute(placeholder)}"`;
         if (existing) splices.push({ ...existing, text });
         else additions.push(text);
-        labels.push(`Added aria-label="${placeholder}" to <${name}> from its placeholder (prefer a visible <label>)`);
-        todos.push(`<${name}> is named from its placeholder "${placeholder}": add a visible <label>, as a placeholder is often a poor name`);
+        labels.push(`Added aria-label="${clip(placeholder)}" to <${name}> from its placeholder (prefer a visible <label>)`);
+        todos.push(`<${name}> is named from its placeholder "${clip(placeholder)}": add a visible <label>, as a placeholder is often a poor name`);
       } else {
         const id = attr(el, "id"), field = attr(el, "name");
-        todos.push(`<${name}>${id ? ` #${id}` : ""}${field ? ` name="${field}"` : ""} needs a human-written label`);
+        todos.push(`<${name}>${id ? ` #${clip(id)}` : ""}${field ? ` name="${clip(field)}"` : ""} needs a human-written label`);
       }
     }
 
@@ -240,9 +240,12 @@ function declaredLanguage(elements: Tree.Element[]): string | undefined {
   return languageTag(candidates);
 }
 
+/** Text taken from a page or source file into a message. One such text is repeated for every finding it applies to. */
+export const clip = (text: string) => (text.length > 100 ? `${text.slice(0, 100)}…` : text);
+
 /** The first candidate that is a well-formed language tag. */
 export function languageTag(candidates: (string | undefined)[]): string | undefined {
-  return candidates.map(c => c?.trim().replace(/_/g, "-")).find(c => c && /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(c));
+  return candidates.map(c => c?.trim().replace(/_/g, "-")).find(c => c && c.length <= 35 && /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(c));
 }
 
 /** Value of a framework binding (Vue, Angular, Alpine, Svelte, Ember) that may

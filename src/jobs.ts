@@ -140,9 +140,14 @@ function inChild(name: JobName, args: unknown[], timeoutMs: number, memoryMb: nu
 }
 
 const JOB_ARG = "tabstop-job";
+const MAX_RESULT = 16 * 1024 * 1024;
 if (process.argv[2] === JOB_ARG && process.send) {
   process.on("disconnect", () => process.exit()); // the server died; Playwright's exit hook closes the browser
   process.once("message", ({ name, args }: { name: JobName; args: never }) => {
-    runInProcess(name, args).then(result => process.send!({ result }), e => process.send!({ error: String(e?.message ?? e) }));
+    runInProcess(name, args).then(result => {
+      // Checked here, under this process's memory limit: the server must not be handed more than it can pass on.
+      if ((JSON.stringify(result)?.length ?? 0) > MAX_RESULT) throw new Error("The result is too large to send. Use a smaller page or file.");
+      process.send!({ result });
+    }).catch(e => process.send!({ error: String(e?.message ?? e) }));
   });
 }

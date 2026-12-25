@@ -181,6 +181,14 @@ export class Auth {
   }
 
   /** The client that sent these Authorization headers, as a stable name to count its use by. Throws AuthError. */
+  /** Whether the header carries one of the configured static tokens: a hash to check, and no one else to ask. */
+  knows(headers: string[] | undefined): boolean {
+    const token = headers?.length === 1 ? /^Bearer +([\w.~+/-]+=*) *$/i.exec(headers[0])?.[1] : undefined;
+    if (!token || token.length < MIN_TOKEN_LENGTH) return false;
+    const hash = sha256(token);
+    return this.#config.tokens.filter(t => timingSafeEqual(t.hash, hash)).length > 0;
+  }
+
   async authenticate(headers: string[] | undefined): Promise<string> {
     if (!headers?.length) throw new AuthError(401, "Authentication required: send an access token as Authorization: Bearer.");
     const token = headers.length === 1 ? /^Bearer +([\w.~+/-]+=*) *$/i.exec(headers[0])?.[1] : undefined;

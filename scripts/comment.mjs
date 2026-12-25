@@ -26,7 +26,7 @@ export const markerFor = ({ workflow = "", job = "", id = "" }) =>
 const defuse = text => text
   .replace(/@/g, "@\u200B") // users and teams
   .replace(/#(?=\d)|(?<=[A-Za-z]-)(?=\d)/g, "$&\u200B") // #12, owner/repo#12, GH-12 and custom references
-  .replace(/:\/\//g, ":\u200B//").replace(/\bwww(?=\.)/gi, "$&\u200B"); // bare links, which also back-reference issues
+  .replace(/:\/\//g, ":\u200B//").replace(/www(?=\.)/gi, "$&\u200B"); // bare links, which also back-reference issues
 
 /** A zero-width space keeps GitHub from acting on text that looks like a mention or reference. Code spans
  *  are left alone, since GitHub does nothing inside them and their selectors are there to be copied. */

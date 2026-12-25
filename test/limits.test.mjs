@@ -165,6 +165,7 @@ test("HTTP: failed sign-ins are held off by address, before the token is looked 
     const looked = seen.mock.callCount();
     assert.equal(await from("9.6.6.6, 1.1.1.1", "Bearer wrong"), 429, "a made-up address on the left does not help");
     assert.equal(seen.mock.callCount(), looked);
+    assert.equal(await from("1.1.1.1", as("ada").authorization), 200, "a right static token is not locked out with its address");
     assert.equal(await from("2.2.2.2", as("ada").authorization), 200);
     c.t += 20_000; assert.equal(await from("1.1.1.1", as("ada").authorization), 200);
   } finally { s.stop(); }

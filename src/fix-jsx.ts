@@ -7,7 +7,7 @@
  *  whatever its author chose. Whatever a spread or an expression decides at run time is
  *  left alone, with a TODO where that may hide a real gap. */
 import { parse, type ParserPlugin } from "@babel/parser";
-import { applySplices, IMG_TODO_ATTR, languageTag, TEMPLATE_SYNTAX, UNLABELLABLE_INPUTS, type FixResult, type Splice } from "./fix.js";
+import { applySplices, clip, IMG_TODO_ATTR, languageTag, TEMPLATE_SYNTAX, UNLABELLABLE_INPUTS, type FixResult, type Splice } from "./fix.js";
 
 /** A Babel AST node. Only the few fields read here are described. */
 interface Node { type: string; start: number; end: number; loc: { start: { line: number } }; [key: string]: any; }
@@ -138,8 +138,8 @@ export function fixJsx(source: string): FixResult {
           const written = placeholder.attr.value as Node;
           const text = `aria-label=${source.slice(written.start, written.end)}`;
           put(names[0], text);
-          done(`Added aria-label="${placeholder.value}" to <${tag}> from its placeholder (prefer a visible <label>)`);
-          todo(`<${tag}> is named from its placeholder "${placeholder.value}": add a visible <label>, as a placeholder is often a poor name`);
+          done(`Added aria-label="${clip(placeholder.value)}" to <${tag}> from its placeholder (prefer a visible <label>)`);
+          todo(`<${tag}> is named from its placeholder "${clip(placeholder.value)}": add a visible <label>, as a placeholder is often a poor name`);
         } else todo(`<${tag}>${describeField(el)} needs a human-written label`);
       }
     }
@@ -151,15 +151,15 @@ export function fixJsx(source: string): FixResult {
       // Removing it would bring a spread's or an earlier attribute's value to life.
       if (el.spread < 0 && el.attrs.filter(a => a.name.toLowerCase() === "tabindex").length === 1 && isNativelyFocusable(el, elements)) {
         splices.push(removal(source, attr, lineComments));
-        done(`Removed a positive tabIndex from <${tag}> — verify DOM order gives a logical tab sequence`);
+        done(`Removed a positive tabIndex from <${clip(tag)}> — verify DOM order gives a logical tab sequence`);
       } else {
         splices.push({ start: attr.start, end: attr.end, text: `${attributeName(attr)}={0}` });
-        done(`Set a positive tabIndex on <${tag}> to 0 — verify DOM order gives a logical tab sequence`);
+        done(`Set a positive tabIndex on <${clip(tag)}> to 0 — verify DOM order gives a logical tab sequence`);
       }
     } else if (tabindex.kind === "spread" && tabindex.written && isPositive(literalOf(tabindex.written))) {
-      todo(`<${tag}> has a positive tabIndex that a later {...spread} may override: remove it or use 0`);
+      todo(`<${clip(tag)}> has a positive tabIndex that a later {...spread} may override: remove it or use 0`);
     } else if (tabindex.kind === "expression" && outcomes(tabindex.expression).some(e => isPositive(valueOf(e)))) {
-      todo(`<${tag}> can get a positive tabIndex at run time: use 0 or -1`);
+      todo(`<${clip(tag)}> can get a positive tabIndex at run time: use 0 or -1`);
     }
 
     // 5. target=_blank rel hardening.
@@ -458,7 +458,7 @@ function labelStatus(el: Element, labels: ReturnType<typeof labelIndex>, compone
   if (around && read(around.el, "htmlfor").kind === "spread") return unsure("the <label> around it may supply one");
   // An aria-label would replace the name that a <label> gives it, and that <label> can be in another file.
   if (id.kind !== "absent") return unsure("a <label> may point at its id, perhaps from another file");
-  if (el.wrapper) return unsure(`<${el.wrapper}> around it may supply a label`);
+  if (el.wrapper) return unsure(`<${clip(el.wrapper)}> around it may supply a label`);
   if (!el.nested) return unsure("whatever renders this component may wrap it in a <label>");
   return { text: "no" };
 }
@@ -493,5 +493,5 @@ function describeSource(el: Element): string {
 
 function describeField(el: Element): string {
   const [id, name] = ["id", "name"].map(a => { const v = read(el, a); return v.kind === "literal" ? String(v.value) : ""; });
-  return `${id ? ` #${id}` : ""}${name ? ` name="${name}"` : ""}`;
+  return `${id ? ` #${clip(id)}` : ""}${name ? ` name="${clip(name)}"` : ""}`;
 }

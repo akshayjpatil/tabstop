@@ -19,7 +19,8 @@ export function readMarkup(this: Element, description: string): Markup {
   const is = (e: Element, selector: string) => Element.prototype.matches.call(e, selector), matches = (selector: string) => is(this, selector);
   const within = (e: Element, selector: string) => [...Element.prototype.querySelectorAll.call(e, selector)];
   /** This element and everything in it that can be typed into, across open shadow roots. */
-  const typed = (e: Element): Element[] => [...(is(e, TYPED) ? [e] : []), ...[...within(e, ":scope > *"), ...e.shadowRoot?.children ?? []].flatMap(typed)];
+  const slotted = (e: Element) => (e.localName === "slot" ? HTMLSlotElement.prototype.assignedElements.call(e, { flatten: true }) : []);
+  const typed = (e: Element): Element[] => [...(is(e, TYPED) ? [e] : []), ...[...within(e, ":scope > *"), ...e.shadowRoot?.children ?? [], ...slotted(e)].flatMap(typed)];
   const contents = (e: Element) => ((e as HTMLInputElement).value || (e as HTMLElement).innerText || "").replace(/\s+/g, " ").trim();
 
   // A description takes in the text of what it points at, the contents of fields included.

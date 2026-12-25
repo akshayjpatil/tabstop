@@ -211,7 +211,7 @@ test("a passing run says so, and says resolved when it updates a failing comment
 });
 
 test("page text cannot mention, reference an issue, link or forge the marker", () => {
-  const evil = `@octocat @org/team fixes #12 o/r#3 GH-4 https://github.com/o/r/issues/5 www.evil.test <!-- x --> \\@a \`@b\` ${marker}`;
+  const evil = `@octocat @org/team fixes #12 o/r#3 GH-4 https://github.com/o/r/issues/5 www.evil.test _www.evil.test <!-- x --> \\@a \`@b\` ${marker}`;
   const text = body([result("index.html", ["Home", { ...stop(evil), selector: "#e" }], ["Home"], ["lost"])], { error: undefined });
   const read = prose(text.slice(marker.length));
   assert.doesNotMatch(read, /@(?!\u200B)/);

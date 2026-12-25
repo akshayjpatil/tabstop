@@ -107,6 +107,8 @@ const MAX_MAP_BYTES = 16 * 1024 * 1024;
 /** Decoding takes some 50 times the memory of this part of a map, and the hosted server's audits have 512 MB. */
 const MAX_MAPPINGS = 4 * 1024 * 1024;
 const MAX_MAPS = 100;
+const MAX_SCRIPTS = 5000;
+const MAX_HELD_BYTES = 64 * 1024 * 1024;
 const MAP_TIMEOUT = 5_000;
 
 const LIBRARY = /(^|[\\/])node_modules[\\/]|\/\.vite\/deps\/|\/@react-refresh\b|^webpack\/|^\(webpack\)/;
@@ -208,9 +210,15 @@ function given({ file, line, column }: NonNullable<Written["source"]>): Place {
 /** Every script of the page and its same-process frames with its source map address, also those made with eval. */
 async function loadedScripts(cdp: CDPSession): Promise<Map<string, Script[]>> {
   const scripts = new Map<string, Script[]>();
+  let count = 0, held = 0;
   const add = (s: { url: string; sourceMapURL?: string; startLine: number; startColumn: number; endLine: number; hasSourceURL?: boolean }) => {
     const { url, startLine, startColumn, endLine } = s;
-    if (url) scripts.set(url, [...(scripts.get(url) ?? []), { url, map: s.sourceMapURL ?? "", ...(s.hasSourceURL ? { startLine: 0, startColumn: 0, endLine: endLine - startLine } : { startLine, startColumn, endLine }) }]);
+    if (!url || ++count > MAX_SCRIPTS) return;
+    // A page can make any number of scripts, each with a long inline map: all of them are held here.
+    let address = s.sourceMapURL ?? "";
+    if (address.length > MAX_MAP_BYTES * 1.4 || held + address.length > MAX_HELD_BYTES) address = "";
+    held += address.length;
+    scripts.set(url, [...(scripts.get(url) ?? []), { url, map: address, ...(s.hasSourceURL ? { startLine: 0, startColumn: 0, endLine: endLine - startLine } : { startLine, startColumn, endLine }) }]);
   };
   cdp.on("Debugger.scriptParsed", add);
   try {
@@ -238,7 +246,7 @@ async function readMap(page: Page, script: Script): Promise<((at: Position) => P
   }
   if (typeof text !== "string" || text.length > MAX_MAP_BYTES) return null;
   const json = JSON.parse(text.replace(/^\)\]\}'[^\n]*\n/, "")), parts: any[] = json.sections ? json.sections.map((s: any) => s.map) : [json];
-  if (parts.reduce((n, p) => n + p.mappings.length, 0) > MAX_MAPPINGS) return null;
+  if (parts.some(p => typeof p.mappings !== "string") || parts.reduce((n, p) => n + p.mappings.length, 0) > MAX_MAPPINGS) return null;
   for (const p of parts) delete p.sourcesContent;
   const map = new SourceMap(json);
   return ([, line, column]) => {

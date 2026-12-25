@@ -244,9 +244,11 @@ export function createHttpServer({ allowedHosts = null, auth, limits, failures =
     let client = `ip:${address}`;
     if (auth) {
       // Counted before the token is looked at and taken back if it was fine, so that a burst sent at once is held off too.
-      const wait = failures.take(address);
+      // Not for a right static token: whoever shares an address, behind a proxy say, must not be able to lock its owner out.
+      const counted = !auth.knows(req.headersDistinct.authorization);
+      const wait = counted ? failures.take(address) : 0;
       if (wait) return void tooMany(res, wait, "Too many failed sign-ins from your address. Try again later.");
-      try { client = await auth.authenticate(req.headersDistinct.authorization); failures.refund(address); }
+      try { client = await auth.authenticate(req.headersDistinct.authorization); if (counted) failures.refund(address); }
       catch (e) {
         if (!(e instanceof AuthError)) throw e;
         // Clients ask without a token first, to learn where to get one; and an unreachable authorization server is not their fault.

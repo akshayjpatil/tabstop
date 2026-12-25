@@ -131,6 +131,13 @@ test("components that only pass their children on do not stand in the way of a n
   for (const c of ["Suspense", "React.Fragment", "ThemeProvider", "Theme.Provider"]) edits(`<${c}><input placeholder="p" /></${c}>`, `<${c}><input placeholder="p" aria-label="p" /></${c}>`);
 });
 
+test("a long name from the file is cut in messages, which repeat it", () => {
+  const long = "x".repeat(10_000);
+  const r = fix(inForm(`<Label${long}>${`<input id="${long}" name="${long}" />`.repeat(3)}</Label${long}>`));
+  assert.ok(r.todos.length === 3 && r.todos.every(t => t.length < 500), r.todos[0]?.slice(0, 200));
+  assert.match(fix(`<html><meta property="og:locale" content="en${"-abcdefgh".repeat(20)}"/></html>`).todos[0], /needs a lang/);
+});
+
 test("labelled and unlabellable controls are left alone", () => {
   silent(
     `<label>Name <input placeholder="p" /></label>`,

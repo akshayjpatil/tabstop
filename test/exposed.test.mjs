@@ -44,10 +44,12 @@ browserTest("nothing someone typed is ever repeated, wherever the browser puts i
     <button aria-labelledby="own p" id="own">M</button><p id="d2">Note <span contenteditable aria-label="N" role="textbox">${S}</span></p><button aria-describedby="d2">O</button>
     <x-field id="x"></x-field><button aria-describedby="x">P</button><input aria-label="Q" title="You typed ${S}" value="${S}">
     <x-closed id="y"></x-closed><button aria-describedby="y">T</button>
+    <x-slot><textarea tabindex="-1" aria-label="w">${S}</textarea></x-slot>
     <button aria-describedby="empty">R</button><p id="empty">Fill in <input aria-label="S"> first</p>
     <script>customElements.define("x-field", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = '<input tabindex="-1" aria-label="x">'; this.shadowRoot.firstChild.value = "${S}"; } });
-      customElements.define("x-closed", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "closed" }).innerHTML = '<input tabindex="-1" aria-label="y" value="${S}">'; } });</script>`));
-  assert.equal(r.tabOrder.length, 20);
+      customElements.define("x-closed", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "closed" }).innerHTML = '<input tabindex="-1" aria-label="y" value="${S}">'; } });
+      customElements.define("x-slot", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = '<button aria-describedby="sd">V</button><span id="sd"><slot></slot></span>'; } });</script>`));
+  assert.equal(r.tabOrder.length, 21);
   assert.ok(r.tabOrder.every(s => s.exposed), "every stop was read");
   const shown = r.tabOrder.map(({ name, exposed }) => ({ name, exposed }));
   assert.doesNotMatch(JSON.stringify(shown), /s3cret|90210|•/);
