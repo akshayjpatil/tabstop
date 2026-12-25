@@ -239,14 +239,14 @@ test("HTTP: only this machine can connect unless TABSTOP_HOST says otherwise", a
     try { return await fetch(`http://${lan}:${s.port}/health`).then(r => r.ok, () => false); } finally { s.stop(); }
   };
   assert.equal(await reachable({}), false);
-  assert.equal(await reachable({ TABSTOP_HOST: "0.0.0.0" }), true);
+  assert.equal(await reachable({ TABSTOP_HOST: "0.0.0.0", TABSTOP_ALLOW_UNAUTHENTICATED: "1" }), true);
 });
 
 test("HTTP: with a Host allowlist, a browser Origin outside it is refused", async () => {
   for (const [env, good, bad] of [
     [{}, ["http://localhost:6274", "http://127.0.0.1"], ["https://evil.example", "null", "http://localhost.evil.example"]],
     [{ TABSTOP_ALLOWED_HOSTS: "a.example" }, ["https://a.example"], ["https://b.example"]],
-    [{ TABSTOP_HOST: "0.0.0.0" }, ["https://any.example"], []],
+    [{ TABSTOP_HOST: "0.0.0.0", TABSTOP_ALLOW_UNAUTHENTICATED: "1" }, ["https://any.example"], []],
   ]) {
     const s = await startHttp(env);
     try {
@@ -265,7 +265,7 @@ test("HTTP: Host allowlist is opt-in, and on by default for a loopback bind", as
   for (const [env, good, bad] of [
     [{}, ["localhost:1", "127.0.0.1"], ["evil.example"]],
     [{ TABSTOP_HOST: "LOCALHOST" }, ["localhost"], ["evil.example"]],
-    [{ TABSTOP_HOST: "0.0.0.0" }, ["any.example", "x:1"], []],
+    [{ TABSTOP_HOST: "0.0.0.0", TABSTOP_ALLOW_UNAUTHENTICATED: "1" }, ["any.example", "x:1"], []],
     [{ TABSTOP_ALLOWED_HOSTS: "a.example, B.example" }, ["a.example", "b.example:443", "localhost"], ["evil.example", "a.example.evil"]],
   ]) {
     const s = await startHttp(env);

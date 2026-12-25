@@ -1,6 +1,6 @@
 # The HTTP MCP server with the container locked down: docker compose up --build
 # CI starts exactly this and audits a page through it. Read "Hosting the remote MCP" in PUBLISHING.md
-# before letting anyone else reach it: the server has no authentication or rate limit.
+# before letting anyone else reach it: as it stands here, whoever can reach the port may use it.
 services:
   tabstop:
     build: .
@@ -10,6 +10,19 @@ services:
       HOME: /tmp # the only writable place
       # The name your proxy is reached by. Loopback names always work; anything else is refused.
       TABSTOP_ALLOWED_HOSTS: ${TABSTOP_ALLOWED_HOSTS:-localhost}
+      # The port above is open to this machine only, so no sign-in is needed yet. Set this to 0 as soon as a
+      # proxy lets others in, so that a mistake in the settings below stops the server instead of opening it.
+      TABSTOP_ALLOW_UNAUTHENTICATED: ${TABSTOP_ALLOW_UNAUTHENTICATED-1}
+      # Taken from your shell or .env file when set there. Authentication applies whenever it is configured.
+      TABSTOP_ACCESS_TOKENS:
+      TABSTOP_OAUTH_ISSUER:
+      TABSTOP_OAUTH_RESOURCE:
+      TABSTOP_OAUTH_JWKS_URL:
+      TABSTOP_OAUTH_SCOPE:
+      TABSTOP_TRUSTED_PROXY_HOPS:
+      TABSTOP_REQUESTS_PER_MINUTE:
+      TABSTOP_MAX_AUDITS_PER_CLIENT:
+      TABSTOP_AUDITS_PER_DAY:
     # Audited pages are untrusted and Chromium runs without its own sandbox here.
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
