@@ -184,8 +184,8 @@ export interface StandardView {
 }
 
 /** Where an entry comes from, saying so when that is not the official publisher. */
-const describeSource = (s: Standard) => `Source checked ${s.lastChecked}: ${s.source}` +
-  (s.sourceType === "secondary" ? " (not the official publisher; confirm the dates and scope before relying on them)" : "");
+const describeSource = (s: Standard) => `Source checked ${s.lastChecked}` +
+  (s.sourceType === "secondary" ? " (not the official publisher; confirm the dates and scope before relying on them)" : "") + `: ${s.source}`;
 
 export function viewByStandard(issues: Issue[], id: string, today = new Date()): StandardView {
   const standard = getStandard(id);
@@ -221,6 +221,6 @@ export function withStandard(report: AuditReport, id: string, today = new Date()
 export function standardsToMarkdown(): string {
   return ["# Standards tabstop can map findings to", "",
     ...STANDARDS.map(s => `- \`${s.id}\`: ${s.name} (${s.region}, WCAG ${s.wcag} AA, ${s.status}). ${s.appliesTo}` +
-      (s.milestones.length ? ` Dates: ${s.milestones.map(m => `${m.date} (${m.who})`).join("; ")}.` : "") + ` ${describeSource(s)}.`),
+      (s.milestones.length ? ` Dates: ${s.milestones.map(m => `${m.date} (${m.who})`).join("; ")}.` : "") + ` ${describeSource(s)}`),
     "", "Not legal advice. tabstop maps findings to criteria; it does not determine compliance."].join("\n");
 }
