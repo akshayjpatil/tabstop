@@ -16,9 +16,10 @@ export function readMarkup(this: Element, description: string): Markup {
     'input:not([type="button"],[type="submit"],[type="reset"],[type="checkbox"],[type="radio"],[type="range"],[type="image"],[type="hidden"])';
   // Read through the prototype, because a form's fields can replace its own properties.
   const attr = (name: string) => (Element.prototype.getAttribute.call(this, name) ?? "").trim();
-  const matches = (selector: string) => Element.prototype.matches.call(this, selector);
+  const is = (e: Element, selector: string) => Element.prototype.matches.call(e, selector), matches = (selector: string) => is(this, selector);
+  const within = (e: Element, selector: string) => [...Element.prototype.querySelectorAll.call(e, selector)];
   /** This element and everything in it that can be typed into, across open shadow roots. */
-  const typed = (e: Element): Element[] => [...(e.matches(TYPED) ? [e] : []), ...[...e.querySelectorAll(":scope > *"), ...e.shadowRoot?.children ?? []].flatMap(typed)];
+  const typed = (e: Element): Element[] => [...(is(e, TYPED) ? [e] : []), ...[...within(e, ":scope > *"), ...e.shadowRoot?.children ?? []].flatMap(typed)];
   const contents = (e: Element) => ((e as HTMLInputElement).value || (e as HTMLElement).innerText || "").replace(/\s+/g, " ").trim();
 
   // A description takes in the text of what it points at, the contents of fields included.
@@ -27,7 +28,7 @@ export function readMarkup(this: Element, description: string): Markup {
   const describedBy: Element[] = (this as any).ariaDescribedByElements ?? referenced("aria-describedby");
   // A closed shadow root cannot be looked into, so it may hold one.
   const closed = (e: Element) => e.localName.includes("-") && !e.shadowRoot;
-  const filled = describedBy.some(e => typed(e).some(contents) || [e, ...e.querySelectorAll("*")].some(closed));
+  const filled = describedBy.some(e => typed(e).some(contents) || [e, ...within(e, "*")].some(closed));
   const own = matches(TYPED) ? contents(this) : "";
   const describable = !filled && !(own && description.replace(/\s+/g, " ").includes(own));
 
@@ -40,7 +41,7 @@ export function readMarkup(this: Element, description: string): Markup {
   const around = [this, ...describedBy, ...referenced("aria-labelledby"), ...(this as HTMLInputElement).labels ?? []];
   // Dates, times and colours are spoken in words of their own, so they could not be recognised in speech.
   const reworded = 'input[type="date"],input[type="time"],input[type="month"],input[type="week"],input[type="datetime-local"],input[type="color"]';
-  const unknown = matches("iframe") || around.some(e => [e, ...e.querySelectorAll("*")].some(closed) || typed(e).some(t => t.matches(reworded) && contents(t)));
+  const unknown = matches("iframe") || around.some(e => [e, ...within(e, "*")].some(closed) || typed(e).some(t => is(t, reworded) && contents(t)));
 
   const whole = (name: string) => (/^[1-9]\d*$/.test(attr(name)) ? Number(attr(name)) : undefined);
   const index = whole("aria-posinset"), of = whole("aria-setsize");

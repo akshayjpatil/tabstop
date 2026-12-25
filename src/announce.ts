@@ -50,6 +50,10 @@ export interface AnnounceReport {
 const squash = (s: string) => s.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 const words = (s: string) => s.normalize("NFKD").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w);
 
+const phrases = (speech: string) => speech.split(/(?<=[.,;:!?])\s+/);
+/** Orca says when it changes modes, which is not about the control. */
+const saysNothing = (speech: string) => phrases(speech).every(p => ["", "browsemode", "focusmode"].includes(squash(p)));
+
 /** Whether a name was heard. Screen readers shorten names and say symbols and numbers in their own way, so one word is enough.
  *  Null for a name without letters, which cannot be judged. */
 export function heardName(name: string, speech: string): boolean | null {
@@ -63,9 +67,10 @@ export function withoutTyped(speech: string, typed: string[], name: string): str
   const named = new Set(words(name)), secret = new Set(typed.flatMap(words).filter(w => !named.has(w))), whole = typed.map(squash).filter(t => t);
   const isTyped = (phrase: string) => {
     const said = squash(phrase);
-    return !!said && !squash(name).includes(said) && (words(phrase).some(w => secret.has(w)) || whole.some(t => t.includes(said) || said.includes(t)));
+    // A password is spoken as bullets, which still tell how long it is.
+    return !!said && !squash(name).includes(said) && ((typed.length > 0 && phrase.includes("•")) || words(phrase).some(w => secret.has(w)) || whole.some(t => t.includes(said) || said.includes(t)));
   };
-  return speech.split(/(?<=[.,;:!?])\s+/).map(p => (isTyped(p) ? "[field contents]" : p)).filter((p, i, all) => p !== "[field contents]" || all[i - 1] !== p).join(" ");
+  return phrases(speech).map(p => (isTyped(p) ? "[field contents]" : p)).filter((p, i, all) => p !== "[field contents]" || all[i - 1] !== p).join(" ");
 }
 
 // ---------------------------------------------------------------- the walk
@@ -121,8 +126,9 @@ async function listenToPage(reader: ScreenReader, page: TabbedPage, notes: strin
     }
     if (stops.length >= MAX_STOPS) { notes.push(`Only the first ${MAX_STOPS} tab stops were listened to.`); return { stops, complete: false }; }
     repeats = 0;
-    const silent = () => !squash(speech) || (!!reader.repeats && speech === last && heardName(focus.name ?? "", speech) !== true);
-    const missing = () => !silent() && heardName(focus.name ?? "", speech) === false;
+    const named = () => heardName(focus.name ?? "", speech);
+    const silent = () => named() !== true && (saysNothing(speech) || (!!reader.repeats && speech === last));
+    const missing = () => !silent() && named() === false;
     // A busy computer can be late to speak. Listen once more before calling anything a problem.
     if (silent() || missing()) {
       const more = await reader.hear(() => wait(LISTEN));
@@ -205,6 +211,11 @@ interface Guidepup {
 }
 const INSTALL = "npm install @guidepup/guidepup@0.41";
 
+/** An error's message and those of what caused it. Guidepup says only in the last one what is missing. */
+function reasons(e: unknown): string[] {
+  return e instanceof Error ? [...new Set([e.message.trim(), ...reasons(e.cause)])] : [];
+}
+
 /** The screen reader of this computer: NVDA on Windows, VoiceOver on macOS, Orca on Linux. */
 export async function loadScreenReader(): Promise<ScreenReader> {
   const name: string = "@guidepup/guidepup"; // typed as any string, so that compiling does not need it installed
@@ -219,7 +230,11 @@ export async function loadScreenReader(): Promise<ScreenReader> {
   const reader: Guidepup = module.screenReader ?? module.default.screenReader;
   return {
     name: reader.name, version: process.platform === "darwin" ? "the one built into this macOS" : reader.version.replace(/^[^-]*-/, ""), repeats: process.platform === "darwin",
-    start: () => reader.start({ capture: true, captureOptions: { initialTimeout: 3000 } }).catch(e => { throw new Error([e, (e as Error).cause].filter(x => x instanceof Error).map(x => x.message.trim()).join("\n")); }),
+    start: () => {
+      const start = () => reader.start({ capture: true, captureOptions: { initialTimeout: 3000 } });
+      // The first start after a boot can take longer than Guidepup waits.
+      return start().catch(start).catch(e => { throw new Error(reasons(e).join("\n")); });
+    },
     stop: () => reader.stop(),
     hear: async action => (await reader.capture(action, { capture: true })).spokenPhrase.replace(/\s+/g, " ").trim(),
   };

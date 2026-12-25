@@ -34,6 +34,7 @@ test("the contents of fields are taken out of the speech, and nothing else is", 
   assert.equal(withoutTyped("Phone, edit, 90,210", ["90210"], "Phone"), "Phone, edit, [field contents]");
   assert.equal(withoutTyped("Mail, edit, joe at example dot com", ["joe@example.com"], "Mail"), "Mail, edit, [field contents]");
   assert.equal(withoutTyped("Email edit s3cret", ["s3cret"], "Email"), "[field contents]", "a phrase that mixes both goes as a whole");
+  assert.equal(withoutTyped("Secret. password text. 7 • characters. selected", ["hunter2"], "Secret"), "Secret. password text. [field contents] selected");
   assert.equal(withoutTyped("Save. button", [], "Save"), "Save. button");
   assert.equal(withoutTyped("Email. entry", ["Email"], "Email"), "Email. entry");
 });
@@ -84,6 +85,9 @@ browserTest("silence and a missing name are flagged, each only where it happens"
   const r = await listen(fakeReader(e => (e.tag === "a" ? "" : e.id === "menu" ? "button. collapsed" : `${e.label}. ${e.tag}`)));
   assert.deepEqual(r.stops.map(s => s.problem), ["silent", "name-missing", undefined, undefined, undefined]);
   assert.equal(r.problems, 2);
+  // Orca's own messages about its modes are not about the control, unless it is called that.
+  const modes = await listen(fakeReader(e => (e.tag === "a" ? "Browse mode" : `${e.label}. Focus mode`)));
+  assert.deepEqual(modes.stops.map(s => s.problem), ["silent", undefined, undefined, undefined, undefined]);
   const md = toAnnounceMarkdown(r);
   assert.match(md, /2 of 5 tab stops have a problem/);
   assert.match(md, /nothing was said/);

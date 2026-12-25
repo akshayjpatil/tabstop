@@ -59,7 +59,7 @@ browserTest("nothing someone typed is ever repeated, wherever the browser puts i
 browserTest("a form whose fields replace its own properties is still read", async () => {
   const e = await walk('<form tabindex="0" aria-label="Form" aria-current="step"><input name="matches" aria-label="m"><input name="getAttribute" aria-label="g"></form>');
   assert.deepEqual(e.Form?.states, { current: "step" });
-  const odd = await walk('<button aria-describedby="f">Name kept</button><form id="f"><input name="matches" tabindex="-1" aria-label="m"></form>');
+  const odd = await walk('<button aria-describedby="f">Name kept</button><form id="f"><input name="localName" tabindex="-1" aria-label="m"></form>');
   assert.ok("Name kept" in odd && odd["Name kept"] === undefined, "what could not be read is absent");
 });
 

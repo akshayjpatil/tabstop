@@ -1,0 +1,50 @@
+# Runs tabstop announce with real screen readers. Not part of CI: it is slow, and depends on the desktops of the runners.
+name: Screen readers
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/screen-reader.yml, src/announce.ts, src/exposed.ts, test/fixtures/screen-reader*.html]
+permissions:
+  contents: read
+jobs:
+  announce:
+    name: ${{ matrix.reader }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { reader: Orca, os: ubuntu-latest, desktop: "dbus-run-session -- xvfb-run --auto-servernum --server-args='-screen 0 1400x1000x24'" }
+          - { reader: NVDA, os: windows-latest }
+          - { reader: VoiceOver, os: macos-latest }
+    defaults:
+      run: { shell: bash }
+    env:
+      DESKTOP: ${{ matrix.desktop }}
+      READER: ${{ matrix.reader }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - run: npm install --no-save @guidepup/guidepup@0.41.1
+      # Changes system settings so that programs can control the screen reader. Fine on a throwaway runner.
+      - run: npx --yes @guidepup/setup@0.30.0 setup --ci
+      - run: npx --yes @guidepup/setup@0.30.0 install
+      - name: Every name on a good page is spoken
+        run: |
+          eval "$DESKTOP node dist/cli.js announce test/fixtures/screen-reader.html --json" | tee good.json
+          jq -e --arg reader "$READER" '.environment.screenReader == $reader and .complete and .problems == 0
+            and [.stops[].name] == ["Home page", "Main menu", "Subscribe to newsletter", "Delivery city", "Send order"]
+            and all(.stops[]; .name as $name | .spoken | ascii_downcase | contains($name | ascii_downcase))' good.json
+          if grep Springfield good.json; then echo "What is in the city field must not be in the report"; exit 1; fi
+      # What is said at an empty stop differs, so only Orca is held to it.
+      - name: An empty tab stop
+        run: |
+          eval "$DESKTOP node dist/cli.js announce test/fixtures/screen-reader-silent.html --json" | tee empty.json || true
+          test "$READER" != Orca || jq -e '[.stops[].problem] == [null, "silent"]' empty.json
+      - name: Everything Guidepup did, to see why it failed
+        if: failure()
+        run: eval "DEBUG='guidepup*' $DESKTOP node dist/cli.js announce test/fixtures/screen-reader.html"
