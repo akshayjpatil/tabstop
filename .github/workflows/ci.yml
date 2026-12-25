@@ -49,7 +49,8 @@ jobs:
             -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"audit_html","arguments":{"html":"<button>Save</button>","mode":"browser","format":"json"}}}' | tee result.json
           jq -e '.result.isError != true and (.result.content[0].text | fromjson | .mode == "browser" and (.tabOrder | length) == 1)' result.json
       - name: Other host names are refused
-        run: test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'host: evil.example' http://127.0.0.1:8080/mcp)" = 403
+        run: |
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'host: evil.example' http://127.0.0.1:8080/mcp)" = 403
       - if: failure()
         run: docker compose logs
   browser:

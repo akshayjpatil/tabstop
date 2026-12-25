@@ -15,7 +15,6 @@
   change, from URLs or from HTML.
 - **HTML in a real browser:** `audit_html` and `keyboard_walkthrough` can render HTML and
   press Tab through it, instead of only predicting the tab order.
-
 - **Repeated findings:** reports count the findings of each rule (`byRule` in JSON, a
   "Repeated" line in markdown), because many of one kind often share a cause. The score is
   calculated as before.
