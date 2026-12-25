@@ -1,5 +1,6 @@
 {
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
   "mcpServers": {
-    "tabstop": { "command": "npx", "args": ["-y", "tabstop", "mcp"] }
+    "tabstop": { "type": "stdio", "command": "npx", "args": ["-y", "tabstop", "mcp"] }
   }
 }
