@@ -104,7 +104,8 @@ a test in Safari. Add `--viewport` to change only the size.
 If neither works, it clicks the control to compare. **This activates the controls, so use
 it on test or staging pages.** Each try runs in a throwaway copy of the page whose
 connections are cut first, so requests, forms and navigations it starts are stopped.
-Loading the copies repeats the page's GET requests. At most 20 controls are tried, effects
+Loading the copies repeats the page's GET requests, and whatever its workers send while
+loading. At most 20 controls are tried (8 on a hosted server), effects
 slower than half a second are missed, and the report says which controls could not be
 settled.
 

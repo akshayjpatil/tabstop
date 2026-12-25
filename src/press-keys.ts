@@ -6,18 +6,23 @@
  *    Playwright alone misses shared workers, WebSockets of workers, fetchLater() and prerendering;
  *  - on top of that, requests, WebSocket messages, form submissions, navigations, popups and downloads are stopped in the browser,
  *    where they can be seen: trying to send something is what the control does, so it counts as an effect.
- *  What remains is loading the page: its GET requests, and what its scripts send through a shared worker while it loads. */
+ *  What remains is loading the page: its GET requests, and what its scripts send through workers (requests and WebSockets) while it
+ *  loads, once for every copy. */
 import type { BrowserContext, BrowserContextOptions, ElementHandle, Page } from "playwright-core";
 import type { startGate } from "./net.js";
 import type { Issue, SourceComponent } from "./types.js";
 
 const MAX_CONTROLS = 20;
+/** Fewer on a hosted server, where every try is another load of someone else's page on a caller's say-so. */
+const MAX_GUARDED_CONTROLS = 8;
+/** How long focus, or the pointer resting on a control, gets to do its own thing, such as opening a tooltip, before the baseline is taken. */
+const SETTLE_MS = 1_000;
 /** Most of the time goes into waiting for pages to load and react, so a few controls are tried side by side. */
 const AT_ONCE = 3;
 /** How long an effect may take to show. The same for keys and clicks, so that a slow one is missed for both and proves nothing. */
 const EFFECT_MS = 500;
 /** How long an untouched copy of the page is watched, to know what moves by itself. No try may go on beyond the time watched. */
-const QUIET_MS = 6_000;
+const QUIET_MS = 8_000;
 const STEP_TIMEOUT = 5_000;
 
 type Key = "Enter" | "Space";
@@ -86,7 +91,8 @@ function installRecorder() {
   for (const [type, verb] of [["scroll", "scrolled"], ["toggle", "opened or closed"], ["play", "started playing"], ["pause", "paused"], ["fullscreenchange", "went full screen"]])
     window.addEventListener(type, e => { if (armed) signal(`${type} ${nameOf(e.target)}`, `${nameOf(e.target)} ${verb}`); }, true);
   // Space scrolls the page when nothing handles it, and pages react to scrolling. That default belongs to keypress, which controls hardly ever use.
-  window.addEventListener("keypress", e => { if (armed && e.key === " ") e.preventDefault(); }, true);
+  // Listening after the page's own handlers, which may look at whether the default was prevented.
+  window.addEventListener("keypress", e => { if (armed && e.key === " ") e.preventDefault(); });
 
   // --- What changed in the DOM, as the difference between before and after: what comes and goes meanwhile proves nothing.
   const UNSEEN = "script,style,link,meta,base,noscript,template";
@@ -352,7 +358,7 @@ async function tryControl(target: PressTarget, options: PressOptions, quiet: Qui
     const el = await copy.control(target);
     await copy.start(quiet.zones);
     await first?.(el);
-    await sleep(200);
+    await sleep(SETTLE_MS);
     const before = new Set((await copy.read()).effects.map(e => e.key)); // of getting focus, or of the pointer coming near
     await copy.start(quiet.zones);
     await limited(act(el));
@@ -375,7 +381,11 @@ async function tryControl(target: PressTarget, options: PressOptions, quiet: Qui
     const worked = [...answers].filter(([, effects]) => own(effects).length).map(([key]) => key);
     if (worked.length) return { verdict: "work", worked, missing: expected.filter(k => !worked.includes(k)) };
 
-    const clicked = (await effectsOf(el => el.click({ timeout: 2_000, noWaitAfter: true }), el => el.hover({ timeout: 2_000 }))).filter(e => !quiet.click.has(e.key));
+    const clicked = (await effectsOf(el => el.click({ timeout: 2_000, noWaitAfter: true }), async el => {
+      await el.hover({ timeout: 2_000 });
+      // Pressing and letting go elsewhere is no click: what that alone leaves behind, such as a "pressed" class, is not what a click does.
+      await page().mouse.down(); await page().mouse.move(0, 0); await page().mouse.up();
+    })).filter(e => !quiet.click.has(e.key));
     // The page does this for the key wherever focus is, but it is also what the control is for.
     if (clicked.some(c => [...answers.values()].some(effects => effects.some(e => e.key === c.key)))) return { verdict: "work" };
     return clicked.length ? { verdict: "fail", evidence: clicked } : { verdict: "unknown" };
@@ -387,14 +397,15 @@ const list = (targets: PressTarget[]) => [...targets].sort((a, b) => a.index - b
 /** Fills `result` as it goes, so that a run cut short still has what was found until then. */
 export async function pressKeys(all: PressTarget[], options: PressOptions, result: Pressed): Promise<void> {
   const { verdicts, undecided, issues, notes } = result;
-  const targets = all.filter(t => Object.hasOwn(KEYS, t.role ?? "")).slice(0, MAX_CONTROLS);
+  const most = options.guarded ? MAX_GUARDED_CONTROLS : MAX_CONTROLS;
+  const targets = all.filter(t => Object.hasOwn(KEYS, t.role ?? "")).slice(0, most);
   if (!targets.length) return void notes.push("Tab reached no custom control for which to try Enter and Space.");
-  const left = all.filter(t => Object.hasOwn(KEYS, t.role ?? "")).slice(MAX_CONTROLS);
+  const left = all.filter(t => Object.hasOwn(KEYS, t.role ?? "")).slice(most);
   // Until shown otherwise.
   for (const t of [...targets, ...left]) verdicts.set(t, "unknown");
   const skipped = new Map<string, PressTarget[]>();
   const skip = (why: string, ...some: PressTarget[]) => skipped.set(why, [...(skipped.get(why) ?? []), ...some]);
-  if (left.length) skip(`only the first ${MAX_CONTROLS} are tried`, ...left);
+  if (left.length) skip(`only the first ${most} are tried`, ...left);
   const reason = (e: unknown) => (e instanceof Skip ? e.message : `the page could not be used again (${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 200)})`);
   try {
     const began = Date.now(), quiet = await watchQuietly(options);
@@ -410,7 +421,7 @@ export async function pressKeys(all: PressTarget[], options: PressOptions, resul
         if (missing.length) notes.push(`Tab stop ${target.index} (${target.label}) reacts to ${worked[0]} but not to ${missing[0]}. The ARIA Authoring Practices expect ${missing[0]} to work for role="${target.role}".`);
         if (verdict === "fail") issues.push({ target, issue: {
           rule: "keyboard-inoperable", severity: "serious", wcag: "2.1.1 Keyboard", selector: target.selector, verified: true,
-          message: `Tab stop ${target.index} (${target.label}) works with a mouse only. Pressing Enter and Space did nothing, while after a click ${evidence.slice(0, 2).map(e => e.what).join(" and ")}. This was tried in copies of the page that could send nothing.`,
+          message: `Tab stop ${target.index} (${target.label}) works with a mouse only. Pressing Enter and Space did nothing, while after a click ${evidence.slice(0, 2).map(e => e.what).join(" and ")}. This was tried in copies of the page where nothing that pressing did could be sent.`,
           fix: 'Use a <button type="button"> (or <a href> for navigation), which works with the keyboard by itself. If the element cannot change, handle keydown for Enter, and for Space unless it is a link.',
           html: target.html, ...(target.name ? { name: target.name } : {}), ...(target.component ? { component: target.component } : {}) } });
       } catch (e) { skip(reason(e), target); }
@@ -420,7 +431,7 @@ export async function pressKeys(all: PressTarget[], options: PressOptions, resul
     issues.sort((a, b) => a.target.index - b.target.index);
   } catch (e) { skip(reason(e), ...targets); }
   const tried = targets.length + left.length - [...skipped.values()].flat().length;
-  if (tried) notes.unshift(`Enter, Space and, where neither worked, a click were tried on ${tried} custom control(s) that Tab reached, in copies of the page whose requests were blocked.`);
+  if (tried) notes.unshift(`Enter, Space and, where neither worked, a click were tried on ${tried} custom control(s) that Tab reached, in copies of the page cut off from the network. Loading each copy repeats the page's own requests.`);
   if (undecided.size) notes.push(`Neither Enter, Space nor a click had an effect that could be seen at Tab stop ${list([...undecided])}, so whether the keys work there is not known. Try them by hand.`);
   for (const [why, some] of skipped) notes.push(`Enter and Space were not settled for Tab stop ${list(some)}: ${why}.`);
 }

@@ -67,14 +67,15 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess, lo
       return failure(`${what} failed: ${reason}`);
     }
   };
-  // Every tool returns text and changes nothing; only those that can load a page in a browser reach outside this process.
-  const annotations = (openWorldHint: boolean) => ({ readOnlyHint: true, destructiveHint: false, openWorldHint });
+  // Every tool returns text; only those that can load a page in a browser reach outside this process. Those that take press_keys
+  // can activate a page's controls, so they are not promised to be read-only.
+  const annotations = (openWorldHint: boolean, pressesKeys = false) => ({ readOnlyHint: !pressesKeys, destructiveHint: false, openWorldHint });
 
   server.registerTool("audit_url", {
     title: "Audit a URL for accessibility",
     description: "Run automated checks on a live web page: axe-core rules for WCAG 2.0-2.2 A and AA, keyboard tab order, focus visibility, headings, landmarks, labels, alt text. " + LIMITS + " Returns a markdown report with score, severity, WCAG criterion, selector, and a concrete fix per issue. Set format=json for structured output.",
     inputSchema: { url: httpUrl, format, mode, standard, ...setupShape },
-    annotations: annotations(true),
+    annotations: annotations(true, true),
   }, ({ url, format, mode, standard, ...setup }, { signal }) => attempt(`Audit of ${url}`, async () => {
     const r = await run("auditUrl", [url, { mode, allowPrivateNetwork, ...toSetup(setup) }], signal);
     return render(r, format, standard);
@@ -85,7 +86,7 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess, lo
     description: "Audit raw HTML (e.g. a component's rendered output or a file's contents) with automated checks: axe-core rules for WCAG 2.0-2.2 A and AA, structure, labels, alt text. mode=browser renders it, runs its scripts and presses Tab through it; the default is static analysis. " + LIMITS + " Returns markdown or JSON.",
     inputSchema: { html, format, standard, ...setupShape, mode: z.enum(["auto", "dom", "browser"]).optional()
       .describe("dom (the default): static analysis. browser: render it in a real browser; fail if none is available, and the default when an option that needs a browser is given, such as viewport or click. auto: a browser when one is available, else dom.") },
-    annotations: annotations(true),
+    annotations: annotations(true, true),
   }, ({ html, format, standard, mode, ...rest }, { signal }) => attempt("Audit", async () => {
     const setup = toSetup(rest);
     const r = await run("auditSource", [html, { mode: mode ?? (Object.keys(setup).length ? "browser" : "dom"), allowPrivateNetwork, ...setup }], signal);
@@ -103,7 +104,7 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess, lo
     title: "Keyboard tab-order walkthrough",
     description: "Return the exact sequence a keyboard user tabs through on a URL or HTML string (give exactly one), flagging positive tabindex, unnamed stops, and (in browser mode) stops with no visible focus indicator, followed by the keyboard issues found. Set click to open a menu or dialog first and walk that. Without a browser the sequence is predicted from the markup. Does not simulate a screen reader.",
     inputSchema: { url: httpUrl.optional(), html: html.optional(), mode, ...setupShape },
-    annotations: annotations(true),
+    annotations: annotations(true, true),
   }, async ({ url, html, mode, ...setup }, { signal }) => {
     if ((url === undefined) === (html === undefined)) return failure("Provide exactly one of url or html.");
     return attempt("Keyboard walkthrough", async () => {
@@ -125,7 +126,7 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess, lo
     title: "Compare keyboard access before and after a change",
     description: "Tab through two versions of a page in a real browser and report what a keyboard user lost: tab stops that are gone, reordered, trapped or without visible focus, and controls that now only a mouse can use. Use it after changing markup, styles or scripts, to check that the change did not break keyboard access. Give each version as a URL or as HTML source. Needs a browser.",
     inputSchema: { before_url: httpUrl.optional(), before_html: html.optional(), after_url: httpUrl.optional(), after_html: html.optional(), format, ...setupShape },
-    annotations: annotations(true),
+    annotations: annotations(true, true),
   }, async ({ before_url, before_html, after_url, after_html, format, ...setup }, { signal }) => {
     if ((before_url === undefined) === (before_html === undefined)) return failure("Provide exactly one of before_url or before_html.");
     if ((after_url === undefined) === (after_html === undefined)) return failure("Provide exactly one of after_url or after_html.");
@@ -145,7 +146,7 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess, lo
       max_stories: z.number().int().min(1).max(MAX_MCP_STORIES).default(DEFAULT_MCP_STORIES).describe("Audit at most this many stories. Each takes a few seconds."),
       format, ...setupShape,
     },
-    annotations: annotations(true),
+    annotations: annotations(true, true),
   }, async (args, { signal }) => {
     const { url, directory, include, max_stories, format, ...setup } = args as SetupArgs & { url?: string; directory?: string; include?: string[]; max_stories: number; format: string };
     if ((url === undefined) === (directory === undefined)) return failure(localFiles ? "Provide exactly one of url or directory." : "Provide the url of a Storybook.");

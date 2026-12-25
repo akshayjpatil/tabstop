@@ -116,7 +116,7 @@ test("dist/mcp.js runs directly, also through a symlink in a path with spaces", 
 test("tools carry truthful annotations", async () => {
   const { client } = await connect();
   for (const t of (await client.listTools()).tools) {
-    assert.equal(t.annotations.readOnlyHint, true, t.name);
+    assert.equal(t.annotations.readOnlyHint, !("press_keys" in t.inputSchema.properties), t.name);
     assert.equal(t.annotations.destructiveHint, false, t.name);
     assert.equal(t.annotations.openWorldHint, ["audit_url", "audit_html", "keyboard_walkthrough", "keyboard_diff", "audit_storybook"].includes(t.name), t.name);
   }
