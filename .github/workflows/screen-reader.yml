@@ -29,13 +29,20 @@ jobs:
         with: { node-version: 24, cache: npm }
       - run: npm ci
       - run: npm run build
-      - run: npm install --no-save @guidepup/guidepup@0.41.1
+      # Installed the way a user would, beside tabstop. In this checkout npm skips an optional peer dependency.
+      - name: Install tabstop and Guidepup in a project of their own
+        run: |
+          npm pack --ignore-scripts
+          mkdir try && cd try && npm init -y
+          npm install ../tabstop-*.tgz @guidepup/guidepup@0.41.1
       # Changes system settings so that programs can control the screen reader. Fine on a throwaway runner.
       - run: npx --yes @guidepup/setup@0.30.0 setup --ci
+        working-directory: try
       - run: npx --yes @guidepup/setup@0.30.0 install
+        working-directory: try
       - name: Every name on a good page is spoken
         run: |
-          eval "$DESKTOP node dist/cli.js announce test/fixtures/screen-reader.html --json" | tee good.json
+          eval "$DESKTOP node try/node_modules/tabstop/dist/cli.js announce test/fixtures/screen-reader.html --json" | tee good.json
           jq -e --arg reader "$READER" '.environment.screenReader == $reader and .complete and .problems == 0
             and [.stops[].name] == ["Home page", "Main menu", "Subscribe to newsletter", "Delivery city", "Send order"]
             and all(.stops[]; .name as $name | .spoken | ascii_downcase | contains($name | ascii_downcase))' good.json
@@ -43,8 +50,8 @@ jobs:
       # What is said at an empty stop differs, so only Orca is held to it.
       - name: An empty tab stop
         run: |
-          eval "$DESKTOP node dist/cli.js announce test/fixtures/screen-reader-silent.html --json" | tee empty.json || true
+          eval "$DESKTOP node try/node_modules/tabstop/dist/cli.js announce test/fixtures/screen-reader-silent.html --json" | tee empty.json || true
           test "$READER" != Orca || jq -e '[.stops[].problem] == [null, "silent"]' empty.json
       - name: Everything Guidepup did, to see why it failed
         if: failure()
-        run: eval "DEBUG='guidepup*' $DESKTOP node dist/cli.js announce test/fixtures/screen-reader.html"
+        run: eval "DEBUG='guidepup*' $DESKTOP node try/node_modules/tabstop/dist/cli.js announce test/fixtures/screen-reader.html"
