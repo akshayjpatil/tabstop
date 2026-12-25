@@ -39,7 +39,7 @@ const MAX_CAUSES = 10;
 function sharedCauses({ causes, summary }: AuditReport): string[] {
   const shared = causes.filter(c => c.count > 1);
   if (!shared.length) return [];
-  return ["**Likely shared causes:**", "", `The ${summary.total} findings, on ${summary.elements} element(s), have ${summary.causes} likely cause(s). Start with those behind more than one finding:`, "",
+  return ["**Likely shared causes:**", "", `The ${summary.total} findings have ${summary.causes} likely cause(s). Start with those behind more than one finding:`, "",
     ...shared.slice(0, MAX_CAUSES).map(c => `- ${inline(c.rule)} ×${c.count} (${c.severity}): ${c.component ? describeComponent(c.component) : "elements with the same kind of markup"}, e.g. ${c.selectors.map(code).join(", ")}`),
     ...(shared.length > MAX_CAUSES ? [`- and ${shared.length - MAX_CAUSES} more`] : []), ""];
 }

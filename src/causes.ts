@@ -7,6 +7,8 @@ export type CausedIssue = Pick<Issue, "rule" | "severity" | "selector" | "html" 
 
 const SEVERITIES = ["critical", "serious", "moderate", "minor"];
 const MAX_EXAMPLES = 3;
+/** Rules that ask for a text about the one element. */
+const OWN_WORDS = /^label|-(?:name|alt)$/;
 
 /** Tag, role, type and classes of the element, from its start tag, which a report may have cut short. */
 function looks({ html = "", selector }: CausedIssue): { text: string; distinct: boolean } {
@@ -18,8 +20,8 @@ function looks({ html = "", selector }: CausedIssue): { text: string; distinct: 
 }
 
 /** A selector without what tells repeated items apart: positions, attribute values and the numbers in ids. */
-const shape = (selector: string) => selector.replace(/:nth-(?:last-)?(?:of-type|child)\([^)]*\)|:(?:first|last)-(?:of-type|child)/g, "")
-  .replace(/\[([^\]=~|^$*]+)[^\]=]*=(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\]]*)\]/g, "[$1]")
+const shape = (selector: string) => selector.replace(/:nth-(?:last-)?(?:of-type|child)\([^()]*\)|:(?:first|last)-(?:of-type|child)/g, "")
+  .replace(/\[([^[\]=~|^$*]+)[~|^$*]?=(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^[\]]*)\]/g, "[$1]")
   .replace(/#(?:\\.|[^\s>.:[#])+/g, id => id.replace(/\d+/g, "0"));
 
 /** The path to the element, without the element itself. Empty when the selector names it directly. */
@@ -41,7 +43,9 @@ function groups<T extends CausedIssue>(issues: T[]): T[][] {
     // One component can hold many different elements, so its name alone is not enough.
     else if (component) put(JSON.stringify([issue.rule, component.name, component.path, text]), issue);
     else {
-      const look = JSON.stringify([issue.rule, text]), path = surroundings(issue.selector);
+      // Fields with ids of their own each need their own words, however alike they look.
+      const id = OWN_WORDS.test(issue.rule) ? /#[^#]*$/.exec(shape(issue.selector).split(/ > | >>> /).pop()!)?.[0] : undefined;
+      const look = JSON.stringify([issue.rule, text, id]), path = surroundings(issue.selector);
       paths.set(look, (paths.get(look) ?? new Set()).add(path));
       bare.push({ issue, look, path, distinct });
     }

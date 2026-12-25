@@ -114,6 +114,23 @@ test("a control is named from its literal placeholder", () => {
     asks(src, /name="q" needs a human-written label/);
 });
 
+test("undefined and null render nothing, so they count as not written", () => {
+  assert.match(fix(inForm(`<img alt={undefined} />`)).output, /<img alt="" data-tabstop-todo="[^"]*" \/>/);
+  edits(`<input aria-label={null} placeholder="p" />`, `<input aria-label="p" placeholder="p" />`);
+  edits(`<a href="/x" target="_blank" rel={undefined}>x</a>`, `<a href="/x" target="_blank" rel="noopener">x</a>`);
+  for (const rel of ["{true}", "{5}"]) edits(`<a href="/x" target="_blank" rel=${rel}>x</a>`, `<a href="/x" target="_blank" rel="noopener">x</a>`);
+});
+
+test("only the values a tabIndex can have are looked at, not what it depends on", () => {
+  silent(`<div tabIndex={i === 1 ? 0 : -1} />`, `<div tabIndex={items.length > 1 ? 0 : -1} />`, `<div tabIndex={getIndex(1)} />`);
+  for (const value of ["on ? 2 : 0", "on && 3", "n ?? 1"]) asks(`<div tabIndex={${value}} />`, /positive tabIndex at run time/);
+  assert.match(fix(inForm(`<div tabIndex={+1} />`)).output, /tabIndex=\{0\}/);
+});
+
+test("components that only pass their children on do not stand in the way of a name", () => {
+  for (const c of ["Suspense", "React.Fragment", "ThemeProvider", "Theme.Provider"]) edits(`<${c}><input placeholder="p" /></${c}>`, `<${c}><input placeholder="p" aria-label="p" /></${c}>`);
+});
+
 test("labelled and unlabellable controls are left alone", () => {
   silent(
     `<label>Name <input placeholder="p" /></label>`,
@@ -153,6 +170,7 @@ test("a control this file cannot tell about gets a todo, not an edit", () => {
     [`<label>A {big ? <textarea /> : <input placeholder="p" />}</label>`, /around it/],
     [`<Form.Item label="Name"><input placeholder="p" /></Form.Item>`, /<Form\.Item> around it/],
     [`<FormControl><input placeholder="p" /></FormControl>`, /<FormControl> around it/],
+    [`<Row title="Email"><div><input placeholder="p" /></div></Row>`, /<Row> around it/],
   ]) {
     const r = fix(inForm(src));
     assert.equal(r.output, inForm(src), src);

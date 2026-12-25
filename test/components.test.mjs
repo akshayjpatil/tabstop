@@ -103,9 +103,10 @@ browserTest("components are found inside a same-origin iframe", async () => {
 });
 
 browserTest("source maps are read from inline scripts and from code run with eval", async () => {
-  const js = await bundle("inline", { sourcemap: "inline" }), at = js.lastIndexOf("//# sourceMappingURL");
+  const js = await bundle("inline", { sourcemap: "inline" });
   assert.equal(of(await auditHtmlBrowser(shell(`<script>${js.replaceAll("</script", "<\\/script")}</script>`)), "button-name")[0], CARD);
-  served.set("/evaled.js", `eval(${JSON.stringify(js.slice(0, at) + js.slice(at).trimEnd() + "\n//# sourceURL=webpack-internal:///(app-pages-browser)/./src/main.jsx")})`);
+  served.set("/evaled.txt", js.trimEnd() + "\n//# sourceURL=webpack-internal:///(app-pages-browser)/./src/main.jsx");
+  served.set("/evaled.js", 'const code = new XMLHttpRequest(); code.open("GET", "/evaled.txt", false); code.send(); eval(code.responseText);');
   served.set("/evaled", shell('<script src="/evaled.js"></script>'));
   assert.equal(of(await audit("evaled"), "button-name")[0]?.replace("./", ""), CARD);
 });
@@ -172,10 +173,10 @@ browserTest("a hostile page cannot break the audit, run its getters or flood the
 
 browserTest("guarded mode fetches source maps through the network guard only", async t => {
   const js = (await bundle("guard")).replace(/\/\/# sourceMappingURL=.*\s*$/, ""), open = http.createServer((req, res) => {
-    const map = new URL(req.url, "http://x").searchParams.get("map");
+    const map = req.url.endsWith("private") ? `${origin}/guard.js.map` : "/guard.js.map";
     if (req.url === "/guard.js.map") return res.end(served.get("/guard.js.map"));
     if (req.url.startsWith("/app.js")) return res.end(`${js}\n//# sourceMappingURL=${map}`);
-    res.writeHead(200, { "content-type": "text/html" }).end(shell(`<script src="/app.js?map=${encodeURIComponent(map)}"></script>`));
+    res.writeHead(200, { "content-type": "text/html" }).end(shell(`<script src="/app.js?${req.url.endsWith("private") ? "private" : "own"}"></script>`));
   });
   try { await new Promise((resolve, reject) => open.once("error", reject).listen(0, "127.0.0.2", resolve)); }
   catch { return t.skip("this system has only one loopback address"); }
@@ -184,13 +185,13 @@ browserTest("guarded mode fetches source maps through the network guard only", a
     ? { url: "data:text/javascript,export const startGuardProxy = globalThis.__guardForComponents", shortCircuit: true } : next(specifier, context) });
   try {
     const { auditUrlBrowser: guarded } = await import("../dist/browser.js?guard-components");
-    const visit = map => guarded(`http://127.0.0.2:${open.address().port}/?map=${encodeURIComponent(map)}`, { allowPrivateNetwork: false });
-    assert.equal(of(await visit("/guard.js.map"), "button-name")[0], CARD);
+    const visit = map => guarded(`http://127.0.0.2:${open.address().port}/?${map}`, { allowPrivateNetwork: false });
+    assert.equal(of(await visit("own"), "button-name")[0], CARD);
     const seen = requested.length;
-    assert.equal(of(await visit(`${origin}/guard.js.map`), "button-name")[0], "CardButton ?");
+    assert.equal(of(await visit("private"), "button-name")[0], "CardButton ?");
     assert.equal(requested.length, seen, "the private server was reached");
     // The same address works without the guard, so it is the guard that refused.
-    assert.equal(of(await auditUrlBrowser(`http://127.0.0.2:${open.address().port}/?map=${encodeURIComponent(`${origin}/guard.js.map`)}`), "button-name")[0], CARD);
+    assert.equal(of(await auditUrlBrowser(`http://127.0.0.2:${open.address().port}/?private`), "button-name")[0], CARD);
   } finally { hooks.deregister(); delete globalThis.__guardForComponents; open.closeAllConnections(); open.close(); }
 });
 

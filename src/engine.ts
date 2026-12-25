@@ -626,7 +626,7 @@ function withoutAxeDuplicates(findings: Finding[], axeElements: Map<Issue, Eleme
 
 // ---------------------------------------------------------------- audits
 
-export function scoreIssues(issues: Issue[]): { score: number; summary: Omit<AuditReport["summary"], "elements" | "causes"> } {
+export function scoreIssues(issues: Issue[]): { score: number; summary: Omit<AuditReport["summary"], "causes"> } {
   const summary = { critical: 0, serious: 0, moderate: 0, minor: 0, total: issues.length };
   issues.forEach(i => summary[i.severity]++);
   const score = Math.max(0, 100 - summary.critical * 15 - summary.serious * 8 - summary.moderate * 4 - summary.minor);
@@ -656,7 +656,7 @@ export function buildReport(parts: Pick<AuditReport, "target" | "mode" | "issues
   const issues = [...parts.issues].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
   const { score, summary } = scoreIssues(issues), causes = groupCauses(issues);
   return { tool: "tabstop", version: VERSION, target: parts.target, mode: parts.mode, timestamp: new Date().toISOString(), score,
-    summary: { ...summary, elements: new Set(issues.map(i => i.selector)).size, causes: causes.length }, byRule: countByRule(issues), causes, issues, notes: parts.notes, tabOrder: parts.tabOrder,
+    summary: { ...summary, causes: causes.length }, byRule: countByRule(issues), causes, issues, notes: parts.notes, tabOrder: parts.tabOrder,
     structure: { headings: parts.structure.headings.map(({ level, text }) => ({ level, text: text.slice(0, 80) })), landmarks: parts.structure.landmarks } };
 }
 

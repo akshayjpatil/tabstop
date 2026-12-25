@@ -67,6 +67,7 @@ const KINDS = {
 };
 const present = diff => diffFailures(diff, FAIL_KINDS);
 const counts = diff => [...Object.entries(KINDS).map(([kind, [label, cases]]) => present(diff).includes(kind) && `${cases(diff).length} ${label}`),
+  ...Object.entries({ renamed: diff.renamed, "changed role or state": diff.restated }).map(([label, found]) => found?.length && `${found.length} ${label}`),
   !diff.complete && "incomplete comparison"].filter(Boolean).join(", ");
 const title = r => (r.page ? code(clip(r.page, 120)) : "Page");
 
@@ -77,11 +78,11 @@ function headline(results, failOn, { error, resolved }) {
     const kinds = FAIL_KINDS.filter(k => failed.some(r => r.reasons.includes(k)));
     return `❌ Keyboard check failed: ${kinds.join(", ")}${results.length > 1 ? ` (${failed.length} of ${results.length} pages)` : ""}`;
   }
-  if (resolved) return "✅ Resolved: the keyboard check passes now";
   const compared = results.filter(r => r.diff);
-  if (!compared.length) return "✅ Keyboard check passed: nothing to compare";
+  if (!compared.length && !resolved) return "✅ Keyboard check passed: nothing to compare";
   const uncounted = FAIL_KINDS.filter(k => !failOn.includes(k) && compared.some(r => present(r.diff).includes(k)));
-  return `✅ Keyboard check passed${uncounted.length ? ` (not counted: ${uncounted.join(", ")})` : ": no regressions found"}`;
+  const not = uncounted.length ? ` (not counted: ${uncounted.join(", ")})` : "";
+  return resolved ? `✅ Resolved: the keyboard check passes now${not}` : `✅ Keyboard check passed${not || ": no regressions found"}`;
 }
 
 /** The first few cases of what failed: enough to start on without opening anything. */

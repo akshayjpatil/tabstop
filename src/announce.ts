@@ -127,17 +127,20 @@ async function listenToPage(reader: ScreenReader, page: TabbedPage, notes: strin
     if (stops.length >= MAX_STOPS) { notes.push(`Only the first ${MAX_STOPS} tab stops were listened to.`); return { stops, complete: false }; }
     repeats = 0;
     const named = () => heardName(focus.name ?? "", speech);
-    const silent = () => named() !== true && (saysNothing(speech) || (!!reader.repeats && speech === last));
+    // The last phrase over again can be silence, or the next control being announced in the same words, as unnamed buttons are.
+    const again = () => !!reader.repeats && !!speech && speech === last && named() !== true;
+    const silent = () => named() !== true && (saysNothing(speech) || (again() && named() === false));
     const missing = () => !silent() && named() === false;
     // A busy computer can be late to speak. Listen once more before calling anything a problem.
     if (silent() || missing()) {
       const more = await reader.hear(() => wait(LISTEN));
       if (more && more !== speech) speech = [speech, more].filter(s => s).join(" ");
     }
-    const problem = silent() ? "silent" : missing() ? "name-missing" : undefined;
+    const nothing = silent(), problem = nothing ? "silent" : missing() ? "name-missing" : undefined;
+    if (!nothing && again()) notes.push(`At stop ${stops.length + 1} the screen reader gave the same words as at the stop before. It said them again or said nothing: ${reader.name} does not tell which.`);
     last = speech;
     const { selector, tag, role, name, exposed } = focus;
-    stops.push({ index: stops.length + 1, selector, tag, role, name, ...(exposed ? { exposed } : {}), spoken: silent() ? "" : focus.typed && withoutTyped(speech, focus.typed, name ?? ""), ...(problem ? { problem } : {}) });
+    stops.push({ index: stops.length + 1, selector, tag, role, name, ...(exposed ? { exposed } : {}), spoken: nothing ? "" : focus.typed && withoutTyped(speech, focus.typed, name ?? ""), ...(problem ? { problem } : {}) });
   }
   return { stops, complete: false };
 }
@@ -155,9 +158,11 @@ export interface AnnounceOptions extends PageSetup {
 export async function announce(reader: ScreenReader, url: string, { target = url, headless = false, ...setup }: AnnounceOptions = {}): Promise<AnnounceReport> {
   const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   let stopped = false, interrupt = () => {};
-  const interrupted = new Promise<never>((_, reject) => { interrupt = () => { stopped = true; reject(new Interrupted("Stopped before the end.")); }; });
+  const interrupted = new Promise<never>((_, reject) => { interrupt = () => {
+    if (stopped) console.error(`tabstop: still turning ${reader.name} off, so that this computer is left as it was. Please wait.`);
+    stopped = true; reject(new Interrupted("Stopped before the end.")); }; });
   interrupted.catch(() => {});
-  for (const s of SIGNALS) process.once(s, interrupt);
+  for (const s of SIGNALS) process.on(s, interrupt); // not once: a second Ctrl+C would end the process with the screen reader still on
   let running = false, opening: Promise<SpokenBrowser> | undefined;
   const notes: string[] = [];
   try {

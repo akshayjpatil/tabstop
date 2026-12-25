@@ -37,7 +37,8 @@ type Text = "yes" | "maybe" | "no";
 
 /** An attribute as React will see it: the last one written wins, unless a later spread overrides it. */
 type Value =
-  | { kind: "absent" }
+  /** `attr` is there if it is written out as undefined or null, which renders nothing. */
+  | { kind: "absent"; attr?: Node }
   /** A spread may supply or override it. `written` is there if it is also written out. */
   | { kind: "spread"; written?: Node }
   | { kind: "literal"; value: string | number | boolean; attr: Node; literal?: Node }
@@ -53,8 +54,8 @@ const PARSE_PLUGINS: ParserPlugin[][] = [
 /** Elements that neither take focus nor answer the keyboard by themselves. */
 const STATIC_TAGS = new Set(("a div span p li ul ol dl dt dd table thead tbody tfoot tr td th section article header footer nav main aside figure figcaption " +
   "img svg g path i b em strong small pre code h1 h2 h3 h4 h5 h6").split(" "));
-/** Components whose name says they supply a label to what they wrap. */
-const LABELLING_COMPONENT = /label|field|form\.?(control|group|item)/i;
+/** Components that only pass their children on. Any other may render a <label> around them. */
+const PASSES_ON = /^(?:React\.)?(?:Fragment|StrictMode|Suspense|Profiler)$|Provider$/;
 
 export function fixJsx(source: string): FixResult {
   if (source.startsWith("\uFEFF")) {
@@ -83,6 +84,11 @@ export function fixJsx(source: string): FixResult {
     const todo = (message: string) => todos.push(line + message);
     const get = (name: string) => read(el, name);
     const additions: string[] = [];
+    /** In place of what is written there, if anything is. */
+    const put = (at: Value | undefined, text: string) => {
+      if ((at?.kind === "literal" || at?.kind === "absent") && at.attr) splices.push({ start: at.attr.start, end: at.attr.end, text });
+      else additions.push(text);
+    };
 
     // 1. Document language.
     if (tag === "html") {
@@ -92,8 +98,7 @@ export function fixJsx(source: string): FixResult {
         const language = declaredLanguage(el, elements);
         if (language) {
           const text = `lang="${language}"`;
-          if (lang.kind === "literal") splices.push({ start: lang.attr.start, end: lang.attr.end, text });
-          else additions.push(text);
+          put(lang, text);
           done(`Added ${text} to <html> from the language the file already declares`);
         } else todo('<html> needs a lang attribute: add the language the page is written in, e.g. lang="en"');
       }
@@ -107,7 +112,7 @@ export function fixJsx(source: string): FixResult {
       else if (alt.kind === "absent") {
         if (["aria-label", "aria-labelledby", "title"].some(a => isNamed(get(a)))) todo(`Image ${src} has a name but no alt attribute: move that text into alt`);
         else {
-          additions.push('alt=""');
+          put(alt, 'alt=""');
           if (!el.attrs.some(a => a.name === "data-tabstop-todo")) additions.push(IMG_TODO_ATTR);
           done('Added an alt="" placeholder to <img>, flagged data-tabstop-todo');
           todo(`Image ${src} needs real alt text (placeholder alt="" inserted)`);
@@ -132,9 +137,7 @@ export function fixJsx(source: string): FixResult {
           // The value is copied as written, quotes and escapes included.
           const written = placeholder.attr.value as Node;
           const text = `aria-label=${source.slice(written.start, written.end)}`;
-          const [existing] = names;
-          if (existing?.kind === "literal") splices.push({ start: existing.attr.start, end: existing.attr.end, text });
-          else additions.push(text);
+          put(names[0], text);
           done(`Added aria-label="${placeholder.value}" to <${tag}> from its placeholder (prefer a visible <label>)`);
           todo(`<${tag}> is named from its placeholder "${placeholder.value}": add a visible <label>, as a placeholder is often a poor name`);
         } else todo(`<${tag}>${describeField(el)} needs a human-written label`);
@@ -155,7 +158,7 @@ export function fixJsx(source: string): FixResult {
       }
     } else if (tabindex.kind === "spread" && tabindex.written && isPositive(literalOf(tabindex.written))) {
       todo(`<${tag}> has a positive tabIndex that a later {...spread} may override: remove it or use 0`);
-    } else if (tabindex.kind === "expression" && contains(tabindex.expression, n => n.type === "NumericLiteral" && n.value >= 1 && !isNegated(tabindex.expression, n))) {
+    } else if (tabindex.kind === "expression" && outcomes(tabindex.expression).some(e => isPositive(valueOf(e)))) {
       todo(`<${tag}> can get a positive tabIndex at run time: use 0 or -1`);
     }
 
@@ -171,7 +174,7 @@ export function fixJsx(source: string): FixResult {
       if (blank && rel.kind !== "expression" && !tokens.some(t => t === "opener" || t === "noopener" || t === "noreferrer")) {
         if (el.spread >= 0 || target.kind !== "literal") todo(`A link that can open a new tab may lack rel="noopener" (${el.spread >= 0 ? "a {...spread} is involved" : "its target is decided at run time"}): check it`);
         else {
-          if (rel.kind !== "literal") additions.push('rel="noopener"');
+          if (rel.kind !== "literal") put(rel, 'rel="noopener"');
           else splices.push(appendRel(rel.attr, rel.literal, String(rel.value)));
           done('Added rel="noopener" to a target="_blank" link');
         }
@@ -270,8 +273,7 @@ function collect(program: Node, source: string) {
       if (tag === undefined) {
         const htmlFor = keyOf(read(el, "htmlfor"), source);
         if (htmlFor) componentLabels.add(htmlFor);
-        const wraps = LABELLING_COMPONENT.test(el.tag) || attrs.some(a => a.name === "label");
-        inner = { ...context, nested: true, ...(wraps ? { wrapper: el.tag } : {}) };
+        inner = { ...context, nested: true, ...(PASSES_ON.test(el.tag) ? {} : { wrapper: el.tag }) };
       } else {
         elements.push(el);
         const hidden = read(el, "aria-hidden");
@@ -307,12 +309,26 @@ const expressionOf = (attr: Node): Node => unwrap(attr.value.type === "JSXExpres
 
 /** The value written in the source, or undefined if only running the code tells. */
 function literalOf(attr: Node): string | number | boolean | undefined {
-  if (!attr.value) return true;
-  const e = expressionOf(attr);
+  return attr.value ? valueOf(expressionOf(attr)) : true;
+}
+
+function valueOf(e: Node): string | number | boolean | undefined {
   if (e.type === "StringLiteral" || e.type === "NumericLiteral" || e.type === "BooleanLiteral") return e.value;
   if (e.type === "TemplateLiteral" && !e.expressions.length) return e.quasis[0].value.cooked ?? undefined;
-  if (e.type === "UnaryExpression" && e.operator === "-" && e.argument.type === "NumericLiteral") return -e.argument.value;
+  if (e.type === "UnaryExpression" && /^[-+]$/.test(e.operator) && e.argument.type === "NumericLiteral") return e.operator === "-" ? -e.argument.value : e.argument.value;
   return undefined;
+}
+
+/** What an expression can come to: the branches of a ? b : c and of a && b, but not what they test. */
+function outcomes(expression: Node): Node[] {
+  const found: Node[] = [], stack = [expression];
+  while (stack.length) {
+    const e = unwrap(stack.pop()!);
+    if (e.type === "ConditionalExpression") stack.push(e.consequent, e.alternate);
+    else if (e.type === "LogicalExpression") stack.push(e.right, ...(e.operator === "&&" ? [] : [e.left]));
+    else found.push(e);
+  }
+  return found;
 }
 
 /** React spells them tabIndex and htmlFor; other JSX runtimes, tabindex. */
@@ -322,7 +338,11 @@ function read(el: Element, name: string): Value {
   if (!found || found.at < el.spread) return el.spread >= 0 ? { kind: "spread", written: found?.node } : { kind: "absent" };
   const attr = found.node;
   const value = literalOf(attr);
-  if (value === undefined) return { kind: "expression", attr, expression: expressionOf(attr) };
+  if (value === undefined) {
+    const expression = expressionOf(attr);
+    if (expression.type === "NullLiteral" || (expression.type === "Identifier" && expression.name === "undefined")) return { kind: "absent", attr };
+    return { kind: "expression", attr, expression };
+  }
   return { kind: "literal", value, attr, literal: attr.value ? expressionOf(attr) : undefined };
 }
 
@@ -337,7 +357,6 @@ function keyOf(v: Value, source: string): string | undefined {
 }
 
 const isPositive = (value: unknown) => typeof value === "number" ? value >= 1 : typeof value === "string" && /^[\t\n\f\r ]*\+?0*[1-9]/.test(value);
-const isNegated = (root: Node, number: Node) => contains(root, n => n.type === "UnaryExpression" && n.operator === "-" && n.argument === number);
 
 // ---- source editing ----------------------------------------------------
 
@@ -352,7 +371,7 @@ function removal(source: string, { start, end }: Node, lineComments: Set<number 
 
 function appendRel(attr: Node, literal: Node | undefined, value: string): Splice {
   // Inside the closing quote or backtick, leaving the tokens as written.
-  if (literal) return { start: literal.end - 1, end: literal.end - 1, text: value.trim() ? " noopener" : "noopener" };
+  if (literal?.type === "StringLiteral" || literal?.type === "TemplateLiteral") return { start: literal.end - 1, end: literal.end - 1, text: value.trim() ? " noopener" : "noopener" };
   return { start: attr.start, end: attr.end, text: 'rel="noopener"' };
 }
 

@@ -24,8 +24,8 @@ Usage:
   tabstop diff <before> <after> [--json] [--fail-on LIST] [--label TEXT] [page options]
                                       Compare the keyboard walk of two versions of a page (needs a browser)
   tabstop announce <url|file.html> [--json] [page options]
-                                      Record what a real screen reader says at each tab stop. Needs Guidepup and a
-                                      desktop. It takes over this computer's screen reader until it is done
+                                      Record what a real screen reader says at each tab stop. Needs Guidepup, Node 24
+                                      and a desktop. It takes over this computer's screen reader until it is done
   tabstop storybook <url|dir> [--json] [--include P] [--min-score N] [--concurrency N] [page options]
                                       Audit every story of a running Storybook or a "storybook build" directory
                                       (needs a browser, Storybook 7 or later)
@@ -61,7 +61,8 @@ Page options (these need a browser, so audit then uses browser mode; diff does t
 
 Exit codes:
   0  passed    1  gate failed (see --min-score)    2  usage error, or the audit could not run
-                                                    (storybook: some story could not be checked in full)`;
+                                                    (storybook: some story could not be checked in full)
+  announce: 1 when a stop is silent or its name is not heard, 2 when not every stop was reached, 130 on Ctrl+C`;
 
 const OPTIONS = {
   help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" },

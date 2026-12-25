@@ -42,6 +42,13 @@ test("unrelated elements stay apart without component information", () => {
   assert.deepEqual(counts([issue({ selector: 'img[src$="a.png"]', html: '<img src="a.png">' }), issue({ selector: 'img[src$="b.png"]', html: '<img src="b.png">' })]), [1, 1]);
   assert.deepEqual(counts([issue({ selector: "li > a", html: "<a>" }), issue({ selector: "main > ul > ul > li > a", html: "<a>" }), issue({ selector: "nav > li > a", html: "<a>" })]), [1, 1, 1]);
   assert.deepEqual(counts([issue({ selector: "i > a", html: "<a>" }), issue({ selector: "ul > li > a", html: "<a>" })]), [1, 1]); // "i" is not the end of "li"
+  // Each field needs its own label, but what is wrong with their colours is one thing.
+  const fields = rule => ["email", "phone", "zip"].map(id => issue({ rule, selector: `#${id}`, html: `<input class="form-control" id="${id}">` }));
+  assert.deepEqual([counts(fields("label")), counts(fields("color-contrast"))], [[1, 1, 1], [3]]);
+  // A selector can be any length, and the page chooses part of it.
+  const start = performance.now();
+  for (const part of [":nth-child(", "[a", "[a=", '[a="', "[a$"]) groupCauses([issue({ selector: `${part.repeat(50_000)} > a`, html: "" })]);
+  assert.ok(performance.now() - start < 2000);
   assert.deepEqual(counts([issue({ selector: "form > input:nth-of-type(1)", html: '<input type="checkbox">' }), issue({ selector: "form > input:nth-of-type(2)", html: '<input type="text">' })]), [1, 1]);
 });
 
@@ -57,7 +64,7 @@ test("a report counts elements and causes without changing the score or byRule",
   const r = await auditHtml(`<!doctype html><html lang="en"><title>t</title><main><h1>x</h1>${card.repeat(3)}<img src="a"></main>`);
   assert.equal(r.score, 100 - 4 * 15);
   assert.equal(r.byRule.find(g => g.rule === "button-name").count, 3);
-  assert.deepEqual([r.summary.total, r.summary.elements, r.summary.causes, r.causes.length], [4, 4, 2, 2]);
+  assert.deepEqual([r.summary.total, r.summary.causes, r.causes.length], [4, 2, 2]);
   assert.deepEqual(r.causes.map(c => [c.rule, c.count]), [["button-name", 3], ["image-alt", 1]]);
   const md = toMarkdown(r);
   assert.match(md, /^\*\*Likely shared causes:\*\*$/m);

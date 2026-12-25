@@ -54,7 +54,7 @@ export type WalkEnd = "complete" | "modal" | "trap" | "capped" | "stopped" | "lo
 export interface AuditReport {
   tool: "tabstop"; version: string; target: string; mode: "browser" | "dom";
   timestamp: string; score: number;
-  summary: Record<Severity, number> & { total: number; /** How many different elements have a finding. */ elements: number; /** Length of `causes`. */ causes: number };
+  summary: Record<Severity, number> & { total: number; /** Length of `causes`. */ causes: number };
   /** Findings in `issues` counted by rule, worst first. Keyboard rules list at most 50; `notes` then gives the total. Many of one rule often share a cause, such as one component. */
   byRule: { rule: string; severity: Severity; count: number }[];
   /** The same findings grouped by their likely shared cause, worst first. A finding with a cause of its own is a group of one. */

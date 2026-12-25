@@ -105,6 +105,16 @@ browserTest("an old phrase that is returned again is silence, for a screen reade
   const stuck = e => (e.id === "menu" ? "Home page. a" : `${e.label}. ${e.tag}`);
   assert.equal((await listen(fakeReader(stuck, { repeats: true }))).stops[1].problem, "silent");
   assert.equal((await listen(fakeReader(stuck))).stops[1].problem, "name-missing");
+  const other = await listen(fakeReader(e => (e.id === "menu" ? "dialog trigger, button" : `${e.label}. ${e.tag}`), { repeats: true }));
+  assert.deepEqual([other.stops[1].problem, other.stops[1].spoken], ["name-missing", "dialog trigger, button"]);
+});
+
+browserTest("two controls without a name can be announced in the same words, which is not silence", async () => {
+  const file = join(dir, "unnamed.html");
+  await writeFile(file, '<!doctype html><html lang="en"><title>T</title><button></button><button></button></html>');
+  const r = await announce(fakeReader(e => `${e.label ?? ""} ${e.tag}`.trim(), { repeats: true }), pathToFileURL(file).href, { headless: true });
+  assert.deepEqual([r.stops.map(s => s.spoken), r.problems], [["button", "button"], 0]);
+  assert.match(r.notes.join(), /At stop 2 .*same words/);
 });
 
 browserTest("a screen reader that reads another window gives an error, not a report", async () => {
@@ -150,7 +160,7 @@ browserTest("Ctrl+C and a kill stop the screen reader and the browser before the
     await announce(reader, ${JSON.stringify(FIXTURE)}, { headless: true }).catch(e => { console.log("interrupted", wasInterrupted(e)); });`);
   for (const signal of ["SIGINT", "SIGTERM"]) {
     let sent = false;
-    const r = await run([script], { onLine: (out, p) => { if (!sent && out.includes("listening")) { sent = true; p.kill(signal); } } });
+    const r = await run([script], { onLine: (out, p) => { if (!sent && out.includes("listening")) { sent = true; p.kill(signal); setTimeout(() => p.kill(signal), 150); } } });
     assert.equal(r.out, "listening\nstopped\ninterrupted true\n", r.err);
     assert.deepEqual([r.code, r.signal], [0, null], signal);
   }

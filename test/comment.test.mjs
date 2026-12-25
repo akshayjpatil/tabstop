@@ -204,6 +204,8 @@ test("a passing run says so, and says resolved when it updates a failing comment
   assert.match(body([passing]), /## ✅ Keyboard check passed: no regressions found/);
   assert.match(body([passing], { resolved: true }), /## ✅ Resolved: the keyboard check passes now/);
   assert.match(body([result("a.html", ["A"], ["A", "B"], [])]), /passed \(not counted: added\)/);
+  assert.match(body([result("a.html", ["A"], ["A", "B"], [])], { resolved: true }), /passes now \(not counted: added\)/);
+  assert.match(body([{ ...passing, diff: { ...passing.diff, renamed: [{ selector: "#a", from: "A", to: "B" }], restated: [1, 2].map(index => ({ index, name: "A", selector: "#a", from: "button", to: "link" })) } }]), /1 renamed, 2 changed role or state/);
   assert.match(body([{ page: "new.html", note: "new in this change, nothing to compare" }]), /nothing to compare/);
   assert.match(body([passing], { error: "boom @team" }), /❌ Keyboard check could not finish[\s\S]*`boom @team`/);
 });
