@@ -18,8 +18,8 @@ export interface Refusal { retryAfter: number; message: string }
 export interface AuditSlots {
   /** Give the places back. Call it once, when the audits have really ended. */
   release(): void;
-  /** Return one audit to the daily quota, because it was never run. */
-  refund(): void;
+  /** Return audits to the daily quota, because they were never run. */
+  refund(n?: number): void;
 }
 
 const MINUTE = 60_000, DAY = 86_400_000;
@@ -33,6 +33,7 @@ export class Limits {
   get size() { return this.#clients.size; }
   /** The most audits one request can ever be allowed to start. */
   get maxAtOnce() { return Math.min(this.#o.concurrent, this.#o.daily); }
+  get daily() { return this.#o.daily; }
 
   /** Count one request. Returns the seconds to wait when it must be refused, else 0. */
   take(client: string): number {
@@ -48,16 +49,17 @@ export class Limits {
   /** Count `n` more requests that are already being served (the rest of a batch). May go below zero, which the client then waits off. */
   charge(client: string, n: number) { this.#usage(client).tokens -= n; }
 
-  startAudits(client: string, n: number): AuditSlots | Refusal {
+  /** `n` places at once, counting as `cost` audits of the day's quota. */
+  startAudits(client: string, n: number, cost = n): AuditSlots | Refusal {
     const u = this.#usage(client), { concurrent, daily, now } = this.#o;
     if (u.active + n > concurrent) return { retryAfter: 10, message: `Too many audits at once: this server runs or queues at most ${concurrent} per client. Wait for one to finish.` };
-    if (u.audits + n > daily) return { retryAfter: Math.max(1, Math.ceil((u.since + DAY - now()) / 1000)), message: `Daily audit quota reached (${daily} per client).` };
+    if (u.audits + cost > daily) return { retryAfter: Math.max(1, Math.ceil((u.since + DAY - now()) / 1000)), message: `Daily audit quota reached (${daily} per client).` };
     if (!u.audits) u.since = now();
-    u.audits += n; u.active += n;
+    u.audits += cost; u.active += n;
     const { since } = u;
     return {
       release: () => { u.active -= n; },
-      refund: () => { if (u.since === since && u.audits > 0) u.audits--; }, // not into the next day's quota
+      refund: (back = 1) => { if (u.since === since) u.audits = Math.max(0, u.audits - back); }, // not into the next day's quota
     };
   }
 
@@ -113,6 +115,14 @@ export function clientAddress(req: IncomingMessage, hops: number): string {
 }
 
 const CHEAP_TOOLS = new Set(["list_standards"]);
-/** How many audits a parsed JSON-RPC body asks for. */
-export const countAudits = (body: unknown): number => (Array.isArray(body) ? body : [body])
-  .filter(m => m?.method === "tools/call" && !CHEAP_TOOLS.has(m.params?.name)).length;
+const auditCalls = (body: unknown): any[] => (Array.isArray(body) ? body : [body]).filter(m => m?.method === "tools/call" && !CHEAP_TOOLS.has(m.params?.name));
+/** How many jobs a parsed JSON-RPC body asks to run: each takes one of the places for audits at once. */
+export const countJobs = (body: unknown): number => auditCalls(body).length;
+
+export const DEFAULT_MCP_STORIES = 20, MAX_MCP_STORIES = 40;
+/** How many audits a body asks for, against the daily quota. A Storybook audit is one for each story it may check. */
+export const countAudits = (body: unknown): number => auditCalls(body).reduce((n: number, m) => {
+  if (m.params?.name !== "audit_storybook") return n + 1;
+  const asked = m.params.arguments?.max_stories;
+  return n + (Number.isInteger(asked) && asked >= 1 && asked <= MAX_MCP_STORIES ? asked : DEFAULT_MCP_STORIES);
+}, 0);

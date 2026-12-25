@@ -88,4 +88,6 @@ export interface AuditOptions extends PageSetup {
   mode?: "auto" | "dom" | "browser";
   /** false = refuse loopback/private/link-local addresses, including via redirects (hosted server). Default true. */
   allowPrivateNetwork?: boolean;
+  /** Browser mode, for a URL: what it shows is one component, so leave out the rules about a whole page. */
+  component?: boolean;
 }

@@ -17,6 +17,7 @@
     { "name": "list_standards", "description": "List the accessibility standards and mandates audits can map findings to." },
     { "name": "keyboard_walkthrough", "description": "Return the exact keyboard tab sequence, flagging traps and invisible focus." },
     { "name": "keyboard_diff", "description": "Compare keyboard access before and after a change: lost, reordered, trapped, unfocused and mouse-only controls." },
+    { "name": "audit_storybook", "description": "Audit the stories of a Storybook and group findings by likely shared cause across components." },
     { "name": "suggest_fixes", "description": "Apply safe deterministic accessibility fixes to HTML. JSX source is left untouched, with a TODO." }
   ]
 }

@@ -15,7 +15,7 @@ import { buildServer } from "../dist/mcp.js";
 import "./chromium.mjs";
 
 const cwd = fileURLToPath(new URL("..", import.meta.url));
-const TOOLS = ["audit_html", "audit_url", "keyboard_diff", "keyboard_walkthrough", "list_standards", "suggest_fixes"];
+const TOOLS = ["audit_html", "audit_storybook", "audit_url", "keyboard_diff", "keyboard_walkthrough", "list_standards", "suggest_fixes"];
 const init = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "0" } } };
 const call = (name, args, id = 1) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
 
@@ -118,7 +118,7 @@ test("tools carry truthful annotations", async () => {
   for (const t of (await client.listTools()).tools) {
     assert.equal(t.annotations.readOnlyHint, true, t.name);
     assert.equal(t.annotations.destructiveHint, false, t.name);
-    assert.equal(t.annotations.openWorldHint, ["audit_url", "audit_html", "keyboard_walkthrough", "keyboard_diff"].includes(t.name), t.name);
+    assert.equal(t.annotations.openWorldHint, ["audit_url", "audit_html", "keyboard_walkthrough", "keyboard_diff", "audit_storybook"].includes(t.name), t.name);
   }
 });
 
