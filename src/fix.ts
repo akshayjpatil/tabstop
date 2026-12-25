@@ -1,27 +1,27 @@
-/** Deterministic, safe fixes for local HTML. No LLM required.
+/** Deterministic, safe fixes for local HTML (fix-jsx.ts does the same for JSX). No LLM required.
  *  Anything needing human judgement is flagged TODO, never invented.
  *
  *  parse5 is only used to locate elements. Fixes are text splices at source
  *  offsets, so every byte that is not being fixed stays exactly as written. */
 import { parse, parseFragment, type DefaultTreeAdapterTypes as Tree } from "parse5";
+import { fixJsx } from "./fix-jsx.js";
 
 export interface FixResult { output: string; applied: string[]; todos: string[]; }
 
 /** Replace source[start, end) with text. */
-interface Splice { start: number; end: number; text: string; }
+export interface Splice { start: number; end: number; text: string; }
 /** `start` and `end` are offsets into the source. */
 interface Range { start: number; end: number; }
 
 const HTML_NS = "http://www.w3.org/1999/xhtml";
 const PARSE_OPTIONS = { sourceCodeLocationInfo: true };
-const IMG_TODO_ATTR = `data-tabstop-todo="describe this image, or keep alt='' if decorative"`;
+export const IMG_TODO_ATTR = `data-tabstop-todo="describe this image, or keep alt='' if decorative"`;
 /** ERB, ASP and PHP code, wherever it sits in a tag. */
 const SERVER_CODE = /<%|<\?(?:php|=)/i;
 /** Template syntax that must never be copied out as if it were text. */
-const TEMPLATE_SYNTAX = /\{\{|\{%|<%|<\?|\$\{/;
+export const TEMPLATE_SYNTAX = /\{\{|\{%|<%|<\?|\$\{/;
 const TEMPLATE_TODO = "Server template code inside a tag cannot be edited safely. Nothing was changed: run the fix on the rendered HTML instead.";
-const UNLABELLABLE_INPUTS = new Set(["hidden", "submit", "button", "reset", "image"]);
-const JSX_TODO = "This looks like JSX/TSX, which tabstop cannot safely edit yet. Nothing was changed: run the fix on the rendered HTML instead.";
+export const UNLABELLABLE_INPUTS = new Set(["hidden", "submit", "button", "reset", "image"]);
 
 export function fixHtml(source: string): FixResult {
   // A byte order mark would otherwise be parsed as text ahead of <html>.
@@ -29,7 +29,7 @@ export function fixHtml(source: string): FixResult {
     const result = fixHtml(source.slice(1));
     return { ...result, output: "\uFEFF" + result.output };
   }
-  if (looksLikeJsx(source)) return { output: source, applied: [], todos: [JSX_TODO] };
+  if (looksLikeJsx(source)) return fixJsx(source);
 
   const nodes = nodesOf(parseDocumentOrFragment(source));
   const elements = nodes.filter(isElement);
@@ -143,7 +143,7 @@ export function fixHtml(source: string): FixResult {
 
 // ---- source editing ----------------------------------------------------
 
-function applySplices(source: string, splices: Splice[]): string {
+export function applySplices(source: string, splices: Splice[]): string {
   // Joined in one pass: rebuilding the string per splice is quadratic.
   const parts: string[] = [];
   let done = 0;
@@ -237,6 +237,11 @@ function declaredLanguage(elements: Tree.Element[]): string | undefined {
     root && attr(root, "xml:lang"),
     ...[meta("http-equiv", "content-language"), meta("property", "og:locale")].map(el => el && attr(el, "content")),
   ];
+  return languageTag(candidates);
+}
+
+/** The first candidate that is a well-formed language tag. */
+export function languageTag(candidates: (string | undefined)[]): string | undefined {
   return candidates.map(c => c?.trim().replace(/_/g, "-")).find(c => c && /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(c));
 }
 

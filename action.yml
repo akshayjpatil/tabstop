@@ -20,6 +20,14 @@ inputs:
     description: CSS selector of an element to wait for in both versions before anything else.
   viewport:
     description: Browser window size, such as 390x844 for a phone layout. Default is 1280x800.
+  comment:
+    description: "Post the result as one comment on the pull request, updated in place: false, true, or on-failure (only once the check has failed). Needs permissions pull-requests: write."
+    default: "false"
+  comment-id:
+    description: Name that keeps this use's comment apart. Needed when matrix jobs would share one, such as comment-id set to the matrix value.
+  github-token:
+    description: Token the comment is posted with. Used only when comment is not false.
+    default: ${{ github.token }}
 outputs:
   failed:
     description: Comma-separated kinds that failed the check. Empty when it passed.
@@ -47,6 +55,9 @@ runs:
         INPUT_CLICK: ${{ inputs.click }}
         INPUT_WAIT_FOR: ${{ inputs.wait-for }}
         INPUT_VIEWPORT: ${{ inputs.viewport }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_COMMENT_ID: ${{ inputs.comment-id }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.comment != 'false' && inputs.github-token || '' }}
       run: |
         export TABSTOP_CHROMIUM_PATH="${TABSTOP_CHROMIUM_PATH:-$(command -v google-chrome || true)}"
         node "$ACTION_PATH/scripts/action.mjs"

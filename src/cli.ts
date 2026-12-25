@@ -7,6 +7,7 @@ import { compareTargets } from "./compare.js";
 import { DEFAULT_FAIL_ON, diffFailures, FAIL_KINDS, toDiffMarkdown, type FailKind } from "./diff.js";
 import { auditHtml, auditUrl, VERSION } from "./engine.js";
 import { fixHtml } from "./fix.js";
+import { fixJsx } from "./fix-jsx.js";
 import { decodeHtml } from "./net.js";
 import { toMarkdown } from "./report.js";
 import { getStandard, standardsToMarkdown, withStandard } from "./standards.js";
@@ -32,6 +33,7 @@ Options:
   --json        Print the structured JSON report
   --md          Print the markdown report (default)
   --fix         Apply safe deterministic fixes to a local file (writes in place, lists changes on stderr)
+                JSX/TSX files (.jsx .tsx .js .ts) are fixed but not scored: audit those rendered
   --mode        auto | dom | browser. URLs default to auto: a real browser when available, else DOM.
                 Local files use DOM analysis unless you pass --mode browser, so CI scores stay stable.
                 In CI, pass --mode browser: the run then fails if no browser starts, instead of checking less.
@@ -88,21 +90,25 @@ async function readTarget(path: string): Promise<Buffer> {
   }
 }
 
+/** Component source: by name, since it cannot be told from HTML reliably by content. */
+const SOURCE_FILE = /\.[cm]?[jt]sx?$/i;
+const RENDER_IT = "audit what it renders instead, e.g. your dev server or a Storybook story: tabstop audit http://localhost:3000";
+
 const BOM = "\ufeff";
 /** Apply fixes in place and return the new source. The file is rewritten as text, so any byte
  *  that is not valid UTF-8 would be lost for good: refuse such files instead. */
-async function fixFile(path: string, bytes: Buffer): Promise<string> {
+async function fixFile(path: string, bytes: Buffer, fix = fixHtml) {
   let text: string;
   try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
   catch { throw new Error(`${path} is not valid UTF-8, so --fix would damage its text. The file was not changed. Convert it to UTF-8 (and update its charset declaration) first.`); }
   const bom = text.startsWith(BOM) ? BOM : "";
   const source = text.slice(bom.length);
-  const { output, applied, todos } = fixHtml(source);
+  const { output, applied, todos } = fix(source);
   if (output !== source) await writeFile(path, bom + output);
   // stderr, so stdout holds nothing but the report.
   console.error(applied.length ? applied.map(a => `✓ ${a}`).join("\n") : "No safe automatic fixes applied.");
   todos.forEach(t => console.error(`TODO: ${t}`));
-  return output;
+  return { output, applied, todos };
 }
 
 async function main() {
@@ -159,6 +165,7 @@ async function main() {
   if (isUrl && values.fix) throw new Error("--fix works on local files only.");
 
   if (cmd === "announce") {
+    if (!isUrl && SOURCE_FILE.test(target)) throw new Error(`${target} is source code, not a page, so it cannot be opened: ${RENDER_IT}.`);
     if (!isUrl) await readTarget(target);
     const { announce, loadScreenReader, toAnnounceMarkdown, wasInterrupted } = await import("./announce.js");
     const reader = await loadScreenReader();
@@ -171,8 +178,19 @@ async function main() {
     return;
   }
 
+  if (!isUrl && SOURCE_FILE.test(target)) {
+    if (!values.fix) throw new Error(`${target} is source code, not a page, so it cannot be audited: ${RENDER_IT}. Add --fix to apply safe fixes to the source.`);
+    // A gate must not pass on a file nothing was measured in.
+    const unused = ["min-score", "standard", "mode", ...PAGE_FLAGS].find(f => Object.hasOwn(values, f));
+    if (unused) throw new Error(`--${unused} needs an audit, and source code is not audited: ${RENDER_IT}.`);
+    const { applied, todos } = await fixFile(target, await readTarget(target), fixJsx);
+    if (values.json) console.log(JSON.stringify({ target, applied, todos }, null, 2));
+    console.error(`${target} is source code, so it was not audited or scored: ${RENDER_IT}.`);
+    return;
+  }
+
   const bytes = isUrl ? null : await readTarget(target);
-  const source = !bytes ? "" : values.fix ? await fixFile(target, bytes) : decodeHtml(bytes);
+  const source = !bytes ? "" : values.fix ? (await fixFile(target, bytes)).output : decodeHtml(bytes);
   const audited = isUrl ? await auditUrl(target, { mode, ...setup })
     : mode === "browser" || needsBrowser ? { ...await auditUrl(pathToFileURL(resolve(target)).href, { mode: "browser", ...setup }), target }
     : await auditHtml(source, target);

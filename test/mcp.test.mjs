@@ -43,8 +43,8 @@ async function startHttp(env = {}) {
     healthy: async () => (await fetch(`http://127.0.0.1:${port}/health`)).ok, stop: () => proc.kill("SIGKILL") };
 }
 
-const report = over => ({ tool: "tabstop", version: "0", target: "t", mode: "dom", timestamp: "", score: 1, summary: { critical: 0, serious: 0, moderate: 0, minor: 0, total: 0 },
-  byRule: [], issues: [], tabOrder: [], structure: { headings: [], landmarks: [] }, notes: [], ...over });
+const report = over => ({ tool: "tabstop", version: "0", target: "t", mode: "dom", timestamp: "", score: 1, summary: { critical: 0, serious: 0, moderate: 0, minor: 0, total: 0, elements: 0, causes: 0 },
+  byRule: [], causes: [], issues: [], tabOrder: [], structure: { headings: [], landmarks: [] }, notes: [], ...over });
 /** In-memory client against buildServer with the audit work stubbed out. */
 async function connect(options) {
   const client = new Client({ name: "test", version: "0" });
@@ -151,6 +151,14 @@ test("tool failures are isError with a readable reason", async () => {
   }
 });
 
+test("keyboard_walkthrough names the component of an issue that has one", async () => {
+  const issue = over => ({ rule: "focus-visible", severity: "serious", selector: "#a", message: "M.", fix: "F.", ...over });
+  const { call } = await connect({ run: async () => report({ issues: [issue(), issue({ selector: "#b", component: { name: "CardButton", source: { file: "src/Card.tsx", line: 12 } } })] }) });
+  const t = (await call("keyboard_walkthrough", { html: "<p>" })).content[0].text;
+  assert.match(t, /focus-visible at #a: M\./);
+  assert.match(t, /focus-visible at #b \(component CardButton in src\/Card\.tsx:12\): M\./);
+});
+
 test("keyboard_walkthrough lists keyboard issues and notes", async () => {
   const issue = rule => ({ id: rule, rule, severity: "serious", wcag: "x", message: `msg ${rule}.`, selector: "#s", fix: "do it", source: "tabstop" });
   const rules = ["keyboard-trap", "keyboard-unreachable", "focus-obscured", "focus-visible", "positive-tabindex"];
@@ -239,14 +247,14 @@ test("HTTP: only this machine can connect unless TABSTOP_HOST says otherwise", a
     try { return await fetch(`http://${lan}:${s.port}/health`).then(r => r.ok, () => false); } finally { s.stop(); }
   };
   assert.equal(await reachable({}), false);
-  assert.equal(await reachable({ TABSTOP_HOST: "0.0.0.0" }), true);
+  assert.equal(await reachable({ TABSTOP_HOST: "0.0.0.0", TABSTOP_ALLOW_UNAUTHENTICATED: "1" }), true);
 });
 
 test("HTTP: with a Host allowlist, a browser Origin outside it is refused", async () => {
   for (const [env, good, bad] of [
     [{}, ["http://localhost:6274", "http://127.0.0.1"], ["https://evil.example", "null", "http://localhost.evil.example"]],
     [{ TABSTOP_ALLOWED_HOSTS: "a.example" }, ["https://a.example"], ["https://b.example"]],
-    [{ TABSTOP_HOST: "0.0.0.0" }, ["https://any.example"], []],
+    [{ TABSTOP_HOST: "0.0.0.0", TABSTOP_ALLOW_UNAUTHENTICATED: "1" }, ["https://any.example"], []],
   ]) {
     const s = await startHttp(env);
     try {
@@ -265,7 +273,7 @@ test("HTTP: Host allowlist is opt-in, and on by default for a loopback bind", as
   for (const [env, good, bad] of [
     [{}, ["localhost:1", "127.0.0.1"], ["evil.example"]],
     [{ TABSTOP_HOST: "LOCALHOST" }, ["localhost"], ["evil.example"]],
-    [{ TABSTOP_HOST: "0.0.0.0" }, ["any.example", "x:1"], []],
+    [{ TABSTOP_HOST: "0.0.0.0", TABSTOP_ALLOW_UNAUTHENTICATED: "1" }, ["any.example", "x:1"], []],
     [{ TABSTOP_ALLOWED_HOSTS: "a.example, B.example" }, ["a.example", "b.example:443", "localhost"], ["evil.example", "a.example.evil"]],
   ]) {
     const s = await startHttp(env);

@@ -65,7 +65,7 @@ browserTest("a form whose fields replace its own properties is still read", asyn
 
 const stop = (name, exposed, extra = {}) => ({ index: 1, tag: "button", role: "button", name, selector: "#a", tabindex: null, focusVisible: true, ...(exposed ? { exposed } : {}), ...extra });
 const report = (...tabOrder) => ({ tool: "tabstop", version: "0", target: "t", mode: "browser", timestamp: "now", score: 100, summary: { critical: 0, serious: 0, moderate: 0, minor: 0, total: 0 },
-  byRule: [], issues: [], notes: [], structure: { headings: [], landmarks: [] }, walkEnd: "complete", tabOrder });
+  byRule: [], causes: [], issues: [], notes: [], structure: { headings: [], landmarks: [] }, walkEnd: "complete", tabOrder });
 
 test("the report's table shows what is exposed only when there is something, with page text escaped", () => {
   const plain = toMarkdown(report(stop("Go", { states: {} })));

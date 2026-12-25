@@ -134,13 +134,19 @@ test("fixing is idempotent", async () => {
   for (const s of sources) assert.equal(out(out(s)), out(s));
 });
 
-test("JSX is returned byte-identical with one todo", async () => {
+test("JSX goes to the JSX fixer, which edits intrinsic elements only", async () => {
+  const component = await fixture("component.jsx");
+  assert.equal(out(component), component.replace(`tabindex="3"`, `tabindex={0}`));
+  assert.match(fixHtml(component).todos.join("\n"), /line \d+: <input> name="q" needs a human-written label/);
+  unchanged(`<Img src={a} />`);
+  unchanged(`<Card><Image /></Card>`);
+  assert.match(out(`<><img src="" /></>`), /alt=""/);
+  assert.match(out(`<div style={{ color: "red" }}><img /></div>`), /<img alt=""/);
+});
+
+test("what looks like JSX but does not parse is left alone, naming the line", () => {
   for (const src of [
-    await fixture("component.jsx"),
-    `<Img src={a} />`,
     `<div className="x"><input></div>`,
-    `<div style={{ color: "red" }}><img></div>`,
-    `<input {...props}>`,
     `<Card><img></Card>`,
     `<><img src=a></>`,
     `import x from "./x";\n<img src=a>`,
@@ -150,7 +156,7 @@ test("JSX is returned byte-identical with one todo", async () => {
     assert.equal(r.output, src);
     assert.deepEqual(r.applied, []);
     assert.equal(r.todos.length, 1, src);
-    assert.match(r.todos[0], /JSX.*rendered HTML/);
+    assert.match(r.todos[0], /^line \d+: .*JSX.*rendered HTML/);
   }
 });
 

@@ -42,6 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: docker compose up --build --detach --wait --wait-timeout 60
+      - run: docker tag "$(docker inspect --format '{{.Image}}' "$(docker compose ps --quiet tabstop)")" tabstop-ci
       - name: Audit a page in the locked-down container's own Chromium
         run: |
           curl --fail-with-body --silent --show-error --max-time 120 http://127.0.0.1:8080/mcp \
@@ -51,8 +52,26 @@ jobs:
       - name: Other host names are refused
         run: |
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'host: evil.example' http://127.0.0.1:8080/mcp)" = 403
+      - name: The bare image refuses to start without authentication
+        run: |
+          code=0; timeout 60 docker run --rm tabstop-ci > refusal.txt 2>&1 || code=$?
+          cat refusal.txt
+          test "$code" = 2 && grep -q 'refusing to listen on 0.0.0.0 without authentication' refusal.txt
+      - name: With an access token configured, only its holder gets in
+        run: |
+          token="$(openssl rand -base64 32)"
+          hash="$(printf %s "$token" | openssl dgst -sha256 -r | cut -d ' ' -f 1)"
+          docker run --detach --name tabstop-auth --publish 127.0.0.1:8081:8080 --env "TABSTOP_ACCESS_TOKENS=ci:$hash" tabstop-ci
+          curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8081/health
+          status() {
+            curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8081/mcp -H 'content-type: application/json' \
+              -H 'accept: application/json, text/event-stream' "$@" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+          }
+          test "$(status)" = 401
+          test "$(status -H 'authorization: Bearer wrong')" = 401
+          test "$(status -H "authorization: Bearer $token")" = 200
       - if: failure()
-        run: docker compose logs
+        run: docker compose logs; docker logs tabstop-auth
   browser:
     runs-on: ubuntu-latest
     steps:

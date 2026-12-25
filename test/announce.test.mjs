@@ -183,7 +183,7 @@ test("the command says what it takes over, and passes on why a screen reader did
 });
 
 test("usage errors of announce exit 2 before anything is started", async () => {
-  for (const [args, message] of [[["announce"], /listen to/], [["announce", "a.html", "b.html"], /one/], [["announce", "no/such.html"], /File not found/], [["announce", "ftp://a.test/"], /opened/], [["announce", PAGE, "--fix"], /--fix/]]) {
+  for (const [args, message] of [[["announce"], /listen to/], [["announce", "a.html", "b.html"], /one/], [["announce", "no/such.html"], /File not found/], [["announce", "ftp://a.test/"], /opened/], [["announce", PAGE, "--fix"], /--fix/], [["announce", "src/Card.tsx"], /source code, not a page/]]) {
     const r = await cli("0.41.1", args, DESKTOP);
     assert.equal(r.code, 2, args.join(" "));
     assert.match(r.err, message);

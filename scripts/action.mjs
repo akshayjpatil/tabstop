@@ -10,6 +10,10 @@ import { extname, join, relative, resolve, sep } from "node:path";
 import { compareTargets } from "../dist/compare.js";
 import { parseViewport } from "../dist/setup.js";
 import { DEFAULT_FAIL_ON, diffFailures, FAIL_KINDS, toDiffMarkdown } from "../dist/diff.js";
+import { buildComment, commentOnPullRequest, createClient, markerFor, takeToken } from "./comment.mjs";
+
+// First thing, before any browser or git is started.
+const token = takeToken(process.env);
 
 const input = name => (process.env[`INPUT_${name}`] ?? "").trim();
 const workspace = resolve(process.env.GITHUB_WORKSPACE || ".");
@@ -106,6 +110,9 @@ async function baseCommit() {
 }
 
 const failed = new Set();
+/** What the pull request comment reports, when one was asked for. */
+const results = [];
+let commentMode = "false", checked = [];
 function publish(markdown) {
   console.log(markdown);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`);
@@ -116,6 +123,7 @@ async function compare(before, after, label, kinds) {
   if (label) { diff.before.target = `${label} (base)`; diff.after.target = `${label} (this change)`; }
   publish(toDiffMarkdown(diff, { label, failOn: kinds }));
   const reasons = diffFailures(diff, kinds);
+  results.push({ page: label, diff, reasons });
   reasons.forEach(r => failed.add(r));
   if (reasons.length) console.log(`::error title=Keyboard regression::${label || "page"}: ${reasons.join(", ")}`.replace(/[\r\n]+/g, " "));
 }
@@ -140,9 +148,14 @@ async function comparePages(pages, kinds) {
       if (!existsSync(file)) {
         if (!existsSync(oldFile)) throw new Error(`Page not found in this change or its base: ${page}`);
         publish(`## ${page}: removed in this change, nothing to compare\n`);
+        results.push({ page, note: "removed in this change, nothing to compare" });
         continue;
       }
-      if (!existsSync(oldFile)) { publish(`## ${page}: new in this change, nothing to compare\n`); continue; }
+      if (!existsSync(oldFile)) {
+        publish(`## ${page}: new in this change, nothing to compare\n`);
+        results.push({ page, note: "new in this change, nothing to compare" });
+        continue;
+      }
       if (!before) { servers.push(before = await serve(oldRoot)); servers.push(after = await serve(root)); }
       await compare(before.url(oldFile), after.url(file), page, kinds);
     }
@@ -153,8 +166,52 @@ async function comparePages(pages, kinds) {
   }
 }
 
+const warn = message => console.log(`::warning title=tabstop comment::${message.replace(/%/g, "%25").replace(/[\r\n]+/g, " ")}`);
+
+/** The marker of this use of the action. A second use in one job gets its own, so it cannot overwrite the first's. */
+function commentMarker() {
+  const use = { workflow: process.env.GITHUB_WORKFLOW, job: process.env.GITHUB_JOB, id: input("COMMENT_ID") };
+  const key = markerFor(use).split(" ")[2];
+  const used = (process.env.TABSTOP_COMMENT_KEYS ?? "").split(",").filter(Boolean);
+  const earlier = used.filter(k => k === key).length;
+  // GITHUB_ENV is how a step tells the later steps of its job.
+  if (process.env.GITHUB_ENV) appendFileSync(process.env.GITHUB_ENV, `TABSTOP_COMMENT_KEYS=${[...used, key].join(",")}\n`);
+  return markerFor(earlier ? { ...use, id: `${use.id}~${earlier + 1}` } : use);
+}
+
+/** Says the result on the pull request. It never changes the result: whatever goes wrong here is a warning. */
+async function comment(error) {
+  if (commentMode === "false") return;
+  let event = {};
+  try {
+    const marker = commentMarker();
+    if (process.env.GITHUB_EVENT_PATH) event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"));
+    const pr = event.pull_request;
+    if (!pr?.number) return warn("Not commented: this run has no pull request. The result is in the job summary.");
+    if (!token) return warn("Not commented: github-token is empty.");
+    const env = process.env, quiet = commentMode === "on-failure" && !failed.size && error === undefined;
+    const client = createClient({ apiUrl: env.GITHUB_API_URL || "https://api.github.com",
+      graphqlUrl: env.GITHUB_GRAPHQL_URL || "https://api.github.com/graphql", repo: env.GITHUB_REPOSITORY, token });
+    const runUrl = env.GITHUB_RUN_ID && `${env.GITHUB_SERVER_URL || "https://github.com"}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` +
+      (env.GITHUB_RUN_ATTEMPT ? `/attempts/${env.GITHUB_RUN_ATTEMPT}` : "");
+    const done = await commentOnPullRequest(client, { issue: pr.number, marker, body: existing => (quiet && !existing ? null
+      : buildComment({ marker, results, failOn: checked, runUrl, sha: pr.head?.sha, error, resolved: quiet })) });
+    if (done !== "none") console.log(`Pull request comment ${done}.`);
+  } catch (e) {
+    const pr = event.pull_request;
+    const readOnly = pr && (pr.head?.repo?.full_name !== pr.base?.repo?.full_name || pr.user?.login === "dependabot[bot]");
+    const cause = e.status !== 403 && e.status !== 404 ? "" : readOnly
+      ? " Pull requests from forks and from Dependabot get a read-only token; for those, GitHub documents posting from a separate workflow_run workflow."
+      : " Give the job `permissions: pull-requests: write`.";
+    warn(`Not commented. ${e.message}.${cause} The result is in the job summary.`);
+  }
+}
+
 async function main() {
-  const kinds = failOn();
+  const mode = input("COMMENT").toLowerCase() || "false";
+  if (!["false", "true", "on-failure"].includes(mode)) throw new Error(`comment takes false, true or on-failure, not "${mode}".`);
+  commentMode = mode;
+  const kinds = checked = failOn();
   pageSetup(); // fail on a bad value before any work is done
   const pages = lines("PAGES");
   const before = input("BEFORE"), after = input("AFTER");
@@ -167,4 +224,6 @@ async function main() {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `failed=${FAIL_KINDS.filter(k => failed.has(k)).join(",")}\n`);
   process.exitCode = !failed.size ? 0 : [...failed].some(k => k !== "incomplete") ? 1 : 2;
 }
-main().catch(e => { console.log(`::error title=tabstop::${String(e.message).replace(/[\r\n]+/g, " ")}`); console.error(`tabstop: ${e.message}`); process.exitCode = 2; });
+let failure;
+main().catch(e => { failure = String(e.message); console.log(`::error title=tabstop::${failure.replace(/[\r\n]+/g, " ")}`); console.error(`tabstop: ${e.message}`); process.exitCode = 2; })
+  .then(() => comment(failure));
