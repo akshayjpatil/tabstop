@@ -21,6 +21,10 @@ export type RunJob = <N extends JobName>(name: N, args: Parameters<(typeof jobs)
 
 export const runInProcess: RunJob = (name, args) => (jobs[name] as any)(...args);
 
+/** Refused before it started, because other work fills the server. */
+export class BusyError extends Error {
+  constructor() { super("Server is busy with other audits. Try again shortly."); }
+}
 const cancelled = () => new Error("Request was cancelled.");
 
 /** At most `max` jobs run at once; up to `maxQueued` wait, further ones are refused. */
@@ -37,7 +41,7 @@ export function isolatedRunner({ max = 2, maxQueued = 10, timeoutMs = 130_000, m
   const run = async (name: JobName, args: unknown[], signal?: AbortSignal) => {
     if (signal?.aborted) throw cancelled();
     if (active >= max) {
-      if (waiting.length >= maxQueued) throw new Error("Server is busy with other audits. Try again shortly.");
+      if (waiting.length >= maxQueued) throw new BusyError();
       await queue(signal);
     } else active++;
     try {
@@ -92,9 +96,11 @@ function inChild(name: JobName, args: unknown[], timeoutMs: number, memoryMb: nu
   try { dir = mkdtempSync(join(tmpdir(), "tabstop-")); } catch { /* read-only file system: DOM audits still work */ }
   const removal = { recursive: true, force: true, maxRetries: 10, retryDelay: 50 };
 
+  // The audited page's process has no use for who may sign in.
+  const { TABSTOP_ACCESS_TOKENS: _, ...env } = process.env;
   return new Promise((resolve, reject) => {
     const child = fork(fileURLToPath(import.meta.url), [JOB_ARG], {
-      env: { ...process.env, ...(dir ? { TMPDIR: dir, TMP: dir, TEMP: dir } : {}) },
+      env: { ...env, ...(dir ? { TMPDIR: dir, TMP: dir, TEMP: dir } : {}) },
       execArgv: [`--max-old-space-size=${memoryMb}`],
       serialization: "advanced",
       stdio: ["ignore", "ignore", "inherit", "ipc"],
