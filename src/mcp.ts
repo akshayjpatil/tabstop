@@ -11,9 +11,9 @@ import { diffFailures, toDiffMarkdown } from "./diff.js";
 import { VERSION } from "./engine.js";
 import { BusyError, runInProcess, isolatedRunner, type RunJob } from "./jobs.js";
 import { clientAddress, countAudits, Limits } from "./limits.js";
-import { toMarkdown } from "./report.js";
+import { describeSetup, toMarkdown } from "./report.js";
 import { STANDARDS, standardsToMarkdown, withStandard } from "./standards.js";
-import { parseViewport } from "./setup.js";
+import { pageSetup, parseViewport } from "./setup.js";
 import type { AuditReport, PageSetup } from "./types.js";
 
 const KEYBOARD_RULES = new Set(["keyboard-trap", "keyboard-unreachable", "focus-obscured", "modal-focus-escape", "focus-visible", "positive-tabindex", "keyboard-inoperable"]);
@@ -26,13 +26,15 @@ const standard = z.enum(STANDARDS.map(s => s.id) as [string, ...string[]]).optio
 const html = z.string().describe("HTML source: a whole page or a component. Relative stylesheets and scripts are not loaded, so inline what matters.");
 /** What to do before the page is checked. Same names in every tool. */
 const setupShape = {
-  viewport: z.string().optional().describe("Browser window size as WIDTHxHEIGHT, e.g. 390x844 for a narrow layout. Does not emulate a phone (no touch or mobile browser). Default 1280x800. Needs a browser."),
+  viewport: z.string().optional().describe("Browser window size as WIDTHxHEIGHT, e.g. 390x844 for a narrow layout. Does not emulate a phone; use device for that. Default 1280x800, or the size of the device. Needs a browser."),
+  device: z.string().min(1).max(80).optional().describe("Device to emulate, from Playwright's list, e.g. iPhone 15, Pixel 7 or iPad Mini: size, pixel ratio, touch, mobile layout and user agent. Rendered by Chromium, so it does not show how Safari behaves. Needs a browser."),
   wait_for: z.string().min(1).optional().describe("CSS selector of an element to wait for, when content loads late. Needs a browser."),
   click: z.array(z.string().min(1)).max(10).optional().describe("CSS selectors of elements to click first, in order, e.g. to open a menu or dialog and check what is in it. Each must match exactly one element. Needs a browser."),
+  press_keys: z.boolean().optional().describe("Default false. After the normal check, really press Enter and Space on custom controls such as <div role=button>, and click them, to see whether the keys work. This activates the controls. The requests, form submissions and navigations they start are blocked, but set it only for test or staging pages, or with the user's consent. Takes longer. Needs a browser."),
 };
-type SetupArgs = { viewport?: string; wait_for?: string; click?: string[] };
-const toSetup = ({ viewport, wait_for, click }: SetupArgs): PageSetup => ({
-  ...(viewport ? { viewport: parseViewport(viewport, "viewport") } : {}), ...(wait_for ? { waitFor: wait_for } : {}), ...(click?.length ? { click } : {}) });
+type SetupArgs = { viewport?: string; device?: string; wait_for?: string; click?: string[]; press_keys?: boolean };
+const toSetup = ({ viewport, device, wait_for, click, press_keys }: SetupArgs): PageSetup =>
+  pageSetup({ device, viewport: viewport ? parseViewport(viewport, "viewport") : undefined, waitFor: wait_for, click, pressKeys: press_keys }) ?? {};
 /** Tool descriptions are often all that an assistant reads before it reports to its user. */
 const LIMITS = "Covers only part of WCAG: no findings does not mean the page conforms, and it is no compliance verdict. Contrast, visible focus, target size and keyboard traps are measured only in a browser; the report says which mode ran. Does not simulate a screen reader.";
 const render = (r: AuditReport, format: string, id?: string) => {
@@ -77,7 +79,7 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess }: 
     title: "Audit an HTML string for accessibility",
     description: "Audit raw HTML (e.g. a component's rendered output or a file's contents) with automated checks: axe-core rules for WCAG 2.0-2.2 A and AA, structure, labels, alt text. mode=browser renders it, runs its scripts and presses Tab through it; the default is static analysis. " + LIMITS + " Returns markdown or JSON.",
     inputSchema: { html, format, standard, ...setupShape, mode: z.enum(["auto", "dom", "browser"]).optional()
-      .describe("dom (the default): static analysis. browser: render it in a real browser; fail if none is available, and the default when viewport, wait_for or click is given. auto: a browser when one is available, else dom.") },
+      .describe("dom (the default): static analysis. browser: render it in a real browser; fail if none is available, and the default when an option that needs a browser is given, such as viewport or click. auto: a browser when one is available, else dom.") },
     annotations: annotations(true),
   }, ({ html, format, standard, mode, ...rest }, { signal }) => attempt("Audit", async () => {
     const setup = toSetup(rest);
@@ -106,6 +108,7 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess }: 
       const issues = r.issues.filter(i => KEYBOARD_RULES.has(i.rule)).map(i => `- [${i.severity}] ${i.rule} at ${i.selector}: ${i.message} Fix: ${i.fix}`);
       return [
         `Tab order for ${r.target} (${r.mode} mode), ${r.tabOrder.length} stops:`,
+        ...(r.setup ? [`Checked ${describeSetup(r.setup)}.`] : []),
         ...(stops.length ? stops : ["No focusable elements."]),
         "", `Keyboard issues found: ${issues.length}`, ...issues,
         ...(r.notes.length ? ["", "Notes:", ...r.notes.map(n => `- ${n}`)] : []),

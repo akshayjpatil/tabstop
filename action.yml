@@ -19,7 +19,12 @@ inputs:
   wait-for:
     description: CSS selector of an element to wait for in both versions before anything else.
   viewport:
-    description: Browser window size, such as 390x844 for a phone layout. Default is 1280x800.
+    description: Browser window size, such as 390x844 for a phone layout. Default is 1280x800, or that of the device.
+  device:
+    description: Device to emulate in both versions, such as iPhone 15 or Pixel 7. Chromium renders the page whatever the device, so this is not a test in Safari.
+  press-keys:
+    description: "true to press Enter and Space on custom controls, and click them, to see if the keys work. This activates the controls. What they send is blocked, but use it on test pages only."
+    default: "false"
   comment:
     description: "Post the result as one comment on the pull request, updated in place: false, true, or on-failure (only once the check has failed). Needs permissions pull-requests: write."
     default: "false"
@@ -55,6 +60,8 @@ runs:
         INPUT_CLICK: ${{ inputs.click }}
         INPUT_WAIT_FOR: ${{ inputs.wait-for }}
         INPUT_VIEWPORT: ${{ inputs.viewport }}
+        INPUT_DEVICE: ${{ inputs.device }}
+        INPUT_PRESS_KEYS: ${{ inputs.press-keys }}
         INPUT_COMMENT: ${{ inputs.comment }}
         INPUT_COMMENT_ID: ${{ inputs.comment-id }}
         INPUT_GITHUB_TOKEN: ${{ inputs.comment != 'false' && inputs.github-token || '' }}

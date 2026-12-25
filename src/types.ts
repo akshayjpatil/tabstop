@@ -8,6 +8,8 @@ export interface Issue {
   name?: string;
   /** Mouse-only controls only: set when just a walk of the whole page can find this, so its absence from a shorter one means nothing. */
   fullWalkOnly?: boolean;
+  /** Controls that Enter and Space do not work only: set when that was seen by pressing them, not concluded from missing handlers. */
+  verified?: boolean;
   /** Set when a standard was chosen and this finding is on a criterion it does not reference. */
   outsideStandard?: boolean;
 }
@@ -16,6 +18,8 @@ export interface TabStop {
   name: string; tabindex: number | null; focusVisible: boolean | null;
   /** Browser mode: the link target or field name, which tells controls apart when their text changes. */
   hint?: string;
+  /** Only when keys were pressed, and only custom controls: whether Enter or Space did what a click does. */
+  keys?: "work" | "fail" | "unknown";
 }
 /** How a browser keyboard walk ended: the whole page, held by a modal or a trap, or given up. */
 export type WalkEnd = "complete" | "modal" | "trap" | "capped" | "stopped" | "lost";
@@ -42,12 +46,18 @@ export interface AuditReport {
 }
 /** How to load a page and what to do on it before it is checked. Browser mode only. */
 export interface PageSetup {
-  /** Window size in CSS pixels. Default 1280 x 800. */
+  /** Name of one of Playwright's device descriptors, such as "iPhone 15": its size, pixel ratio, touch, mobile layout and user
+   *  agent, always rendered by Chromium. `viewport` then changes only the size. */
+  device?: string;
+  /** Window size in CSS pixels. Default 1280 x 800, or that of the device. */
   viewport?: { width: number; height: number };
   /** Selector of an element that must be visible before going on, for content that loads late. */
   waitFor?: string;
   /** Selectors of elements to click, in order, e.g. to open a menu or dismiss a cookie banner. Each must match one element. */
   click?: string[];
+  /** After the walk, activate custom controls with Enter, Space and a click, in copies of the page that can send nothing, to see
+   *  which of them work. Meant for test and staging pages. */
+  pressKeys?: boolean;
 }
 export interface AuditOptions extends PageSetup {
   /** auto = browser when Chromium is available, else DOM. browser = fail if unavailable. */

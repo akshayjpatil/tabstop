@@ -3,6 +3,7 @@ import axe from "axe-core";
 import type { Browser, BrowserContext, CDPSession, Frame, LaunchOptions, Page } from "playwright-core";
 import { AXE_OPTIONS, auditHtml, axeToIssues, buildReport, COMPONENT_NOTE, explainedByContext, isPageRule, isWholePage, pageFactIssues, VAGUE_LINK, type PageFacts } from "./engine.js";
 import { startGuardProxy } from "./net.js";
+import { deviceName, pageSetup } from "./setup.js";
 import type { AuditOptions, AuditReport, Issue, PageSetup, Severity, TabStop, WalkEnd } from "./types.js";
 
 const VIEWPORT = { width: 1280, height: 800 };
@@ -642,9 +643,11 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
     return facts;
   }
 
+  /** Which part of the laid-out page is on screen, and how much it is scaled to fit. */
+  const visualView = () => { const v = window.visualViewport!; return { x: v.offsetLeft, y: v.offsetTop, scale: v.scale }; };
   const isConnected = (id: number) => !!byId.get(id)?.isConnected;
 
-  const helpers = { isConnected, activeElement, activeAcrossFrames, focusInfo, settle, visit, mutedBlur, mutedFocus, naturalBlur, naturalFocus,
+  const helpers = { isConnected, visualView, activeElement, activeAcrossFrames, focusInfo, settle, visit, mutedBlur, mutedFocus, naturalBlur, naturalFocus,
     noteListener, collectCandidates, unreachable, unvisitedCount, setAxeTargets, startsMidPage, clickMovedFocus, describeFrame, sameOriginAsTop,
     noteModals, windowOf, structure, withoutFieldValues, notePresent, isTransient, isShown, neighbours, focusNeighbour, noteKeyListener, keyListenersKnown, windows };
   if (!(window as any).__tabstop) Object.defineProperty(window, "__tabstop", { value: helpers, enumerable: false });
@@ -706,6 +709,16 @@ function decodePng(png: Buffer): Pixels {
   const pixels = { width, height, channels, data };
   decoded.set(png, pixels);
   return pixels;
+}
+
+/** Part of a shot, as raw pixels that compareShots takes like any other shot. */
+function crop(png: Buffer, clip: Rect): Buffer {
+  const { width: full, height: rows, channels, data } = decodePng(png);
+  const x = Math.min(full - 1, Math.floor(clip.x)), y = Math.min(rows - 1, Math.floor(clip.y));
+  const width = Math.min(full - x, Math.ceil(clip.width)), height = Math.min(rows - y, Math.ceil(clip.height));
+  const part = Buffer.concat(Array.from({ length: height }, (_, row) => data.subarray(((y + row) * full + x) * channels, ((y + row) * full + x + width) * channels)));
+  decoded.set(part, { width, height, channels, data: part });
+  return part;
 }
 
 const TILE = 16;
@@ -880,6 +893,8 @@ class KeyboardWalk {
   private framePrefix = new Map<Frame, string>();
   startsMidPage = false;
   private screenshotFailures = 0;
+  /** Screen pixels per CSS pixel of the page: 1, except where a phone zooms out to fit a page. */
+  private zoom = 1;
   /** Tiles of the viewport seen moving while focus stayed put. */
   private restless = new Set<number>();
 
@@ -949,8 +964,12 @@ class KeyboardWalk {
       const { dx, dy } = await el.evaluate((e: any) => (e.ownerDocument.defaultView as any).__tabstop.describeFrame(e));
       x = at.x + dx; y = at.y + dy;
     }
-    const left = Math.max(0, box.left + x), top = Math.max(0, box.top + y);
-    const width = Math.min(this.viewport.width, box.right + x) - left, height = Math.min(this.viewport.height, box.bottom + y) - top;
+    // A phone can show a page zoomed out, or only part of the width it is laid out in.
+    const view = await call(this.page.mainFrame(), "visualView");
+    this.zoom = view.scale;
+    const toX = (v: number) => (v + x - view.x) * view.scale, toY = (v: number) => (v + y - view.y) * view.scale;
+    const left = Math.max(0, toX(box.left)), top = Math.max(0, toY(box.top));
+    const width = Math.min(this.viewport.width, toX(box.right)) - left, height = Math.min(this.viewport.height, toY(box.bottom)) - top;
     return width >= 1 && height >= 1 ? { x: left, y: top, width, height } : null;
   }
 
@@ -973,9 +992,13 @@ class KeyboardWalk {
 
   // --- Focus visibility ---
 
-  private shoot(clip: Rect): Promise<Buffer> {
+  private async shoot(clip: Rect): Promise<Buffer> {
     // "disabled" jumps transitions to their end state and rests looping animations; the caret is judged separately.
-    return this.page.screenshot({ clip, animations: "disabled", caret: "hide", timeout: CALL_TIMEOUT });
+    // One image pixel per CSS pixel, also on a high-density screen: clips, tiles and thresholds are in those, and it is much faster.
+    const take = (part?: Rect) => this.page.screenshot({ ...(part ? { clip: part } : {}), scale: "css", animations: "disabled", caret: "hide", timeout: CALL_TIMEOUT });
+    const whole = clip.width === this.viewport.width && clip.height === this.viewport.height;
+    // Playwright misplaces a clip on a page that a phone shows zoomed out, so cut it out of the whole screen there.
+    return whole ? take() : this.zoom === 1 ? take(clip) : crop(await take(), clip);
   }
 
   /** Compares the page's rendering with and without focus. Null when that could not be established. */
@@ -1345,7 +1368,7 @@ async function auditPage(context: BrowserContext, url: string, guarded: boolean,
     if (walk.unmeasured) all.push(`Focus visibility could not be determined at ${walk.unmeasured} tab stop(s).`);
     return { ...buildReport({ target: url, mode: "browser", issues: [...issues, ...kept],
       tabOrder: walk.stops.map(({ key: _key, ...stop }) => stop), structure, notes: [...all, ...walk.notes, ...extra] }), walkEnd: end, startsMidPage: walk.startsMidPage, mouseOnlyChecked,
-      ...(setup.viewport || setup.waitFor || setup.click?.length ? { setup } : {}) };
+      ...(pageSetup(setup) ? { setup } : {}) };
   };
   progress.report = () => report([`The audit ran out of time after ${walk.stops.length} tab stop(s), so this report is incomplete. ${end === "capped" ? "Later controls were not walked, and not" : "Not"} every control was checked for mouse-only access.`]);
 
@@ -1396,14 +1419,16 @@ async function auditInBrowser(url: string, opts: AuditOptions, { runTimeoutMs = 
   const playwright = await import("playwright-core").catch(() => null);
   if (!playwright) throw unavailable("playwright-core is not installed. Run `npm install playwright-core` to enable the browser audit.");
 
+  const setup: PageSetup = { ...pageSetup(opts), ...(opts.device ? { device: deviceName(playwright.devices, opts.device) } : {}) };
+  // The browser a device normally has is dropped: Chromium renders the page whatever it is.
+  const { defaultBrowserType: _, ...device } = setup.device ? playwright.devices[setup.device] : { defaultBrowserType: "chromium", viewport: VIEWPORT };
   // If the guard cannot start this throws, and no browser is ever launched without it.
   const guard = guarded ? await startGuardProxy() : null;
   let browser: Browser | undefined;
   try {
     browser = await launchBrowser(playwright.chromium, guard ? { proxy: { server: guard.url, bypass: "<-loopback>" }, args: GUARD_ARGS } : {});
-    const context = await browser.newContext({ viewport: opts.viewport ?? VIEWPORT, acceptDownloads: false, ...(guard ? { serviceWorkers: "block" as const } : {}) });
+    const context = await browser.newContext({ ...device, ...(setup.viewport ? { viewport: setup.viewport } : {}), acceptDownloads: false, ...(guard ? { serviceWorkers: "block" as const } : {}) });
     const progress: Progress = {};
-    const setup: PageSetup = { ...(opts.viewport ? { viewport: opts.viewport } : {}), ...(opts.waitFor ? { waitFor: opts.waitFor } : {}), ...(opts.click?.length ? { click: opts.click } : {}) };
     const what = `Browser audit of ${url}`;
     return await withTimeout(auditPage(context, url, guarded, runTimeoutMs, progress, setup, html), runTimeoutMs, what)
       .catch(e => { if (e instanceof TimedOut && e.what === what && progress.report) return progress.report(); throw e; });
