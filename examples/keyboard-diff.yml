@@ -4,6 +4,9 @@ name: Keyboard diff (tabstop)
 on: [pull_request]
 permissions:
   contents: read
+  # Only for "comment" below. Pull requests from forks get a read-only token whatever this says, so they
+  # get a warning and the job summary instead. Do not switch to pull_request_target: the pages' scripts run here.
+  pull-requests: write
 jobs:
   keyboard:
     runs-on: ubuntu-latest
@@ -15,6 +18,11 @@ jobs:
           pages: |
             public/index.html
           root: public
+          # One comment on the pull request, updated on every push. "true" always posts it;
+          # "on-failure" only once the check has failed, and then keeps it up to date.
+          comment: on-failure
+          # Jobs from a matrix share a comment unless each names its own:
+          # comment-id: ${{ matrix.viewport }}
           # To compare what a menu holds, open it first. Use one step per state:
           # click: "#menu-button"
           # viewport: 390x844
