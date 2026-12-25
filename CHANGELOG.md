@@ -42,6 +42,9 @@
 
 ### Fixed
 
+- The HTTP server no longer audits pages on its own machine's public address, which could
+  reach services that a firewall hides. It also accepts at most 100 connections at once, so
+  unfinished uploads cannot use up its memory.
 - A control in a menu that closes when focus leaves no longer counts as visibly focused
   just because the menu closed. The menu also stays open while its items are checked.
 - A page that starts with focus inside something that then closes is no longer said to

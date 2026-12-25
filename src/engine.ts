@@ -632,12 +632,10 @@ export function scoreIssues(issues: Issue[]): Pick<AuditReport, "score" | "summa
   return { score, summary };
 }
 
-const worstFirst = (issues: Issue[]) => [...issues].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
-
-/** A rule is listed at its worst severity. */
-export function countByRule(issues: Issue[]): AuditReport["byRule"] {
+/** Expects issues sorted by severity, and keeps that order; a rule is listed at its worst severity. */
+function countByRule(issues: Issue[]): AuditReport["byRule"] {
   const rules = new Map<string, AuditReport["byRule"][number]>();
-  for (const { rule, severity } of worstFirst(issues)) {
+  for (const { rule, severity } of issues) {
     const seen = rules.get(rule);
     if (seen) seen.count++; else rules.set(rule, { rule, severity, count: 1 });
   }
@@ -654,7 +652,7 @@ function domModeNotes(page: PageReader): string[] {
 }
 
 export function buildReport(parts: Pick<AuditReport, "target" | "mode" | "issues" | "tabOrder" | "structure" | "notes">): AuditReport {
-  const issues = worstFirst(parts.issues);
+  const issues = [...parts.issues].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
   return { tool: "tabstop", version: VERSION, target: parts.target, mode: parts.mode, timestamp: new Date().toISOString(), ...scoreIssues(issues),
     byRule: countByRule(issues), issues, notes: parts.notes, tabOrder: parts.tabOrder,
     structure: { headings: parts.structure.headings.map(({ level, text }) => ({ level, text: text.slice(0, 80) })), landmarks: parts.structure.landmarks } };

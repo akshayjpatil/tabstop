@@ -23,7 +23,7 @@ export interface AuditReport {
   tool: "tabstop"; version: string; target: string; mode: "browser" | "dom";
   timestamp: string; score: number;
   summary: Record<Severity, number> & { total: number };
-  /** Findings counted by rule, worst first, including any left out of a very long `issues` list. Many of one rule often share a cause, such as one component. */
+  /** Findings in `issues` counted by rule, worst first. Keyboard rules list at most 50; `notes` then gives the total. Many of one rule often share a cause, such as one component. */
   byRule: { rule: string; severity: Severity; count: number }[];
   issues: Issue[]; tabOrder: TabStop[];
   structure: { headings: { level: number; text: string }[]; landmarks: string[] };

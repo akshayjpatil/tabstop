@@ -5,6 +5,7 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
 import net, { type LookupFunction, type Socket } from "node:net";
+import { networkInterfaces } from "node:os";
 import { pipeline, type Duplex, type Readable } from "node:stream";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { VERSION } from "./engine.js";
@@ -69,11 +70,18 @@ export function decodeHtml(body: Buffer, contentType = ""): string {
   try { return new TextDecoder(label).decode(body); } catch { return new TextDecoder().decode(body); }
 }
 
+/** Whether this machine has that address itself. Its public one reaches services that a firewall in front may hide. */
+export function isOwnAddress(ip: string, interfaces = networkInterfaces()): boolean {
+  const own = new net.BlockList(); // compares any spelling, and IPv4 inside IPv6
+  for (const a of Object.values(interfaces).flat()) if (a) own.addAddress(a.address, a.family === "IPv6" ? "ipv6" : "ipv4");
+  return own.check(ip, net.isIPv6(ip) ? "ipv6" : "ipv4");
+}
+
 /** Builds the module's functions. Exists so tests can inject a resolver and address policy;
  *  nothing reachable from the CLI or MCP server passes any of these. */
 export function createNetwork(deps: NetworkDeps = {}) {
   const lookup = deps.lookup ?? (h => dnsLookup(h, { all: true }));
-  const isAllowed = deps.isAllowed ?? isPublicAddress;
+  const isAllowed = deps.isAllowed ?? (ip => isPublicAddress(ip) && !isOwnAddress(ip));
   const timeoutMs = deps.timeoutMs ?? 20_000;
   const maxBytes = deps.maxBytes ?? 10 * 1024 * 1024;
 

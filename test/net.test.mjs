@@ -4,7 +4,7 @@ import http from "node:http";
 import net from "node:net";
 import { once } from "node:events";
 import { gzipSync } from "node:zlib";
-import { createNetwork, fetchPage, isPublicAddress, startGuardProxy } from "../dist/net.js";
+import { createNetwork, fetchPage, isOwnAddress, isPublicAddress, startGuardProxy } from "../dist/net.js";
 
 const servers = [];
 async function serve(handler, host = "127.0.0.1") {
@@ -32,6 +32,13 @@ test("isPublicAddress refuses every non-public range and embedded form", () => {
   for (const ip of ["1.1.1.1", "8.8.8.8", "100.63.255.255", "100.128.0.1", "172.15.0.1", "172.32.0.1", "192.169.0.1", "198.20.0.1", "223.255.255.255",
     "2606:4700:4700::1111", "2a00:1450::1", "::ffff:8.8.8.8", "64:ff9b::8.8.8.8"])
     assert.equal(isPublicAddress(ip), true, ip);
+});
+
+test("this machine's own public address is recognised in every spelling", () => {
+  const own = { eth0: [{ address: "8.8.4.4", family: "IPv4" }, { address: "2606:4700::5", family: "IPv6" }] };
+  for (const ip of ["8.8.4.4", "::ffff:8.8.4.4", "::ffff:808:404", "2606:4700::5", "2606:4700:0:0:0:0:0:5"]) assert.equal(isOwnAddress(ip, own), true, ip);
+  for (const ip of ["8.8.8.8", "2606:4700::6"]) assert.equal(isOwnAddress(ip, own), false, ip);
+  assert.equal(isOwnAddress("127.0.0.1"), true);
 });
 
 test("guarded fetchPage refuses loopback and odd literals without connecting", async () => {

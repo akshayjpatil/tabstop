@@ -74,7 +74,7 @@ Exit codes: 0 passed, 1 gate failed, 2 usage or runtime error.
 1. **Audit first.** Run `audit_url`/`audit_html` before changing anything.
    Report the score and group issues by severity (critical → minor). When a rule repeats
    (`byRule` in JSON), look for the shared component or style behind it and report it once,
-   with the number of places affected.
+   with the number of places affected. Lists stop at 50 per keyboard rule; the Notes give the total.
 2. **Walk the tab order** with `keyboard_walkthrough` when the complaint is
    keyboard navigation, focus, or "can I use this without a mouse".
 3. **Fix in severity order.** Use `suggest_fixes` for the deterministic set

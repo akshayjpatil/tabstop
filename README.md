@@ -104,7 +104,7 @@ versions. If a step cannot be done, the run stops with exit code `2`.
 Score = 100 − 15·critical − 8·serious − 4·moderate − 1·minor (floor 0). It is a
 triage number, not a measure of conformance. One mistake in a shared component counts
 once per place it appears, so also read `byRule` (JSON) or the "Repeated" line, which
-count the findings of each rule.
+count the listed findings of each rule. (A keyboard rule lists at most 50; the Notes then give the total.)
 
 ## Keyboard diff
 

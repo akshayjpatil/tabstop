@@ -136,6 +136,8 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess }: 
 }
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
+/** Bodies are held in memory before a request can queue, so this also bounds what unfinished uploads can use. */
+const MAX_CONNECTIONS = 100;
 const MAX_BATCH = 20;
 const SHUTDOWN_GRACE_MS = 10_000;
 const LOOPBACK_NAMES = ["localhost", "127.0.0.1", "[::1]"];
@@ -206,6 +208,7 @@ function createHttpServer(options: ServerOptions, allowedHosts: string[] | null)
     });
   });
   http.requestTimeout = 30_000; // time allowed to send a request; does not limit the audit itself
+  http.maxConnections = MAX_CONNECTIONS;
   return http;
 }
 
@@ -223,7 +226,7 @@ export async function startMcp(mode: "stdio" | "http", port = envInt("PORT", 808
   const allowPrivateNetwork = process.env.TABSTOP_ALLOW_PRIVATE_NETWORK === "1";
   const run = isolatedRunner(limits);
   // There is no authentication, so other machines get in only when asked for (the Docker image does).
-  const bind = process.env.TABSTOP_HOST?.trim() || "127.0.0.1";
+  const bind = process.env.TABSTOP_HOST?.trim().toLowerCase() || "127.0.0.1";
   const names = (process.env.TABSTOP_ALLOWED_HOSTS ?? "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
   // Host checks stop DNS rebinding from web pages. A public server can sit behind any domain, so they are
   // opt-in there; one bound to loopback defaults to loopback names, the same convention as the MCP SDK.
@@ -235,7 +238,8 @@ export async function startMcp(mode: "stdio" | "http", port = envInt("PORT", 808
   http.on("error", e => console.error(`tabstop: ${e.message}`));
   console.error(`tabstop MCP (Streamable HTTP) listening on :${(http.address() as AddressInfo).port}/mcp`);
   console.error(boundToLoopback ? "tabstop: only this machine can connect. Set TABSTOP_HOST=0.0.0.0 to accept connections from others."
-    : `tabstop: listening on ${bind} without authentication or rate limits. Anyone who can reach this port can run audits.`);
+    : `tabstop: listening on ${bind} without authentication or rate limits. Anyone who can reach this port can run audits.` +
+      (allowedHosts ? "" : " Set TABSTOP_ALLOWED_HOSTS to the names it is reached by, so that web pages cannot use it through DNS rebinding."));
   if (allowPrivateNetwork) console.error("tabstop: TABSTOP_ALLOW_PRIVATE_NETWORK=1 — callers can audit private addresses. Do not expose this server publicly.");
 
   let stopping = false;

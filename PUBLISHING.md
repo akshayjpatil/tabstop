@@ -90,11 +90,14 @@ TABSTOP_ALLOWED_HOSTS=tabstop.example.com docker compose up --build --detach
 read-only file system and with memory and process limits. It publishes the port
 on loopback only, for an HTTPS proxy such as Caddy on the same machine. Hosts
 that take an image instead (Fly.io, Render, Cloud Run) do not read that file:
-set the same limits there.
+set the same limits and `TABSTOP_ALLOWED_HOSTS` there. The memory limit matters
+most: tabstop limits its own processes, but one page can make Chromium use several
+gigabytes.
 
 Before anyone else can reach it, also put these in front, because tabstop has none
 of them: authentication, a rate limit per client, and egress rules that block
-your private network and the cloud metadata address.
+your private network, the cloud metadata address and the host's own public address
+(tabstop refuses its own addresses, but a container cannot see the host's).
 
 The image runs as a non-root user and includes Debian's Chromium. It sets
 `TABSTOP_NO_SANDBOX=1`, because Chromium's own sandbox generally cannot start

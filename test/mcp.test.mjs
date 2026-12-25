@@ -202,6 +202,20 @@ test("HTTP: oversized chunked upload gets a 413", async () => {
   } finally { s.stop(); }
 });
 
+test("HTTP: connections are capped, and accepted again once others close", async () => {
+  const s = await startHttp();
+  try {
+    const open = Array.from({ length: 100 }, () => net.connect(s.port, "127.0.0.1").on("error", () => {}));
+    await Promise.all(open.map(c => once(c, "connect")));
+    await new Promise(r => setTimeout(r, 200));
+    const extra = net.connect(s.port, "127.0.0.1").on("error", () => {});
+    await Promise.race([once(extra, "close"), new Promise((_, no) => setTimeout(() => no(new Error("connection 101 stayed open")), 5000))]);
+    open.forEach(c => c.destroy());
+    await new Promise(r => setTimeout(r, 200));
+    assert.ok(await s.healthy());
+  } finally { s.stop(); }
+});
+
 test("HTTP: a page too heavy to audit times out without blocking other clients", async () => {
   const s = await startHttp({ TABSTOP_AUDIT_TIMEOUT_MS: "3000" });
   try {
@@ -250,6 +264,7 @@ test("HTTP: Host allowlist is opt-in, and on by default for a loopback bind", as
   });
   for (const [env, good, bad] of [
     [{}, ["localhost:1", "127.0.0.1"], ["evil.example"]],
+    [{ TABSTOP_HOST: "LOCALHOST" }, ["localhost"], ["evil.example"]],
     [{ TABSTOP_HOST: "0.0.0.0" }, ["any.example", "x:1"], []],
     [{ TABSTOP_ALLOWED_HOSTS: "a.example, B.example" }, ["a.example", "b.example:443", "localhost"], ["evil.example", "a.example.evil"]],
   ]) {
