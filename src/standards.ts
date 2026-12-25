@@ -107,7 +107,7 @@ export const STANDARDS: readonly Standard[] = [
       { date: "2020-01-01", who: "Government of Ontario and Legislative Assembly, including intranets" },
       { date: "2021-01-01", who: "Other covered organizations" },
     ],
-    obligations: ["File accessibility compliance reports when due; businesses and non-profits with 20 or more employees must too."],
+    obligations: ["For the Government of Ontario and the Legislative Assembly, 1.2.4 and 1.2.5 apply too.", "File accessibility compliance reports when due; businesses and non-profits with 20 or more employees must too."],
     source: "https://www.ontario.ca/laws/regulation/110191", sourceType: "primary", lastChecked: "2026-12-25",
   },
   {
@@ -147,7 +147,7 @@ export const STANDARDS: readonly Standard[] = [
     status: "law", appliesTo: "Providers of a public service, including many businesses; turnover-based exemptions exist.",
     citation: "Service Accessibility Regulations (Adjustments) 5773-2013, regulation 35A; SI 5568 part 1 (2023)", excluded: ["1.2.4", "1.2.5", "3.1.2"],
     milestones: [], obligations: ["Publish an accessibility statement.", "SI 5568 changes some WCAG 2.0 levels: 2.4.10 Section Headings becomes AA, while 1.2.4, 1.2.5 and 3.1.2 are not required at AA."],
-    source: "https://www.gov.il/BlobFolder/guide/accommodating_service_providing_rules/he/sitedocs_service_acessibility_regulations.pdf", sourceType: "primary", lastChecked: "2026-12-25",
+    source: "https://www.gov.il/BlobFolder/legalinfo/israeli_accessibility_standards_pdf/he/sitedocs_si-5568-1-september-2023.pdf", sourceType: "primary", lastChecked: "2026-12-25",
   },
   {
     id: "au-dda", name: "Australian Human Rights Commission guidelines (Disability Discrimination Act)", region: "Australia", wcag: "2.2",

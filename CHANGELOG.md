@@ -25,7 +25,8 @@
 ### Changed
 
 - **`tabstop mcp --http` accepts connections only from the same machine by default**, because it
-  has no authentication. Set `TABSTOP_HOST=0.0.0.0` for the old behaviour; the Docker image does.
+  has no authentication. Set `TABSTOP_HOST=0.0.0.0` to accept others over IPv4, as the
+  Docker image now does, or `::` for IPv6 as well.
 - When the HTTP server checks host names (on loopback, or with `TABSTOP_ALLOWED_HOSTS`), it also
   refuses requests from web pages of other hosts, as the MCP specification requires.
 - `tabstop audit <url>` warns on stderr when no browser starts and it falls back to DOM mode.

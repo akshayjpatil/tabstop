@@ -164,7 +164,7 @@ below `--min-score`), `2` usage or runtime error.
 | `TABSTOP_CHROMIUM_PATH` | Chromium or Chrome binary for browser mode |
 | `TABSTOP_NO_SANDBOX=1` | Start Chromium without its sandbox, which is on by default. Needed as root and in most containers (the Docker image sets it). Audited pages are untrusted, so use it only in a throwaway container or for pages you trust |
 | `TABSTOP_ALLOW_PRIVATE_NETWORK=1` | Let the HTTP server audit private-network addresses. It refuses them by default; stdio and the CLI allow them |
-| `PORT`, `TABSTOP_HOST` | HTTP server port (8080) and bind address. Default `127.0.0.1`: only this machine can connect. The Docker image sets `0.0.0.0` |
+| `PORT`, `TABSTOP_HOST` | HTTP server port (8080) and bind address. Default `127.0.0.1`: only this machine can connect. `0.0.0.0` accepts others over IPv4 (the Docker image sets it), `::` over IPv6 as well |
 | `TABSTOP_ALLOWED_HOSTS` | Comma-separated host names the HTTP server answers to. When set, requests with a browser `Origin` from elsewhere are refused too. A server on loopback always allows only loopback names and these |
 | `TABSTOP_MAX_CONCURRENT_AUDITS` | MCP server audits running at once (2); 10 more queue |
 | `TABSTOP_AUDIT_TIMEOUT_MS` | MCP server limit per audit (130000) |

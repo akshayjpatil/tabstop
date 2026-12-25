@@ -28,7 +28,7 @@ COPY --from=build /app/dist ./dist
 ENV TABSTOP_NO_SANDBOX=1
 USER node
 EXPOSE 8080
-HEALTHCHECK CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+HEALTHCHECK --interval=10s --timeout=5s CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 # tini reaps the processes Chromium leaves behind when an audit is cancelled or times out.
 ENTRYPOINT ["tini", "--"]
 CMD ["node", "dist/cli.js", "mcp", "--http"]

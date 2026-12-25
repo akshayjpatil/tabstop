@@ -1,7 +1,7 @@
 import { inflateSync } from "node:zlib";
 import axe from "axe-core";
 import type { Browser, BrowserContext, CDPSession, Frame, LaunchOptions, Page } from "playwright-core";
-import { AXE_OPTIONS, auditHtml, axeToIssues, buildReport, COMPONENT_NOTE, explainedByContext, isPageRule, isWholePage, pageFactIssues, VAGUE_LINK, type PageFacts } from "./engine.js";
+import { AXE_OPTIONS, auditHtml, axeToIssues, buildReport, COMPONENT_NOTE, countByRule, explainedByContext, isPageRule, isWholePage, pageFactIssues, VAGUE_LINK, type PageFacts } from "./engine.js";
 import { startGuardProxy } from "./net.js";
 import type { AuditOptions, AuditReport, Issue, PageSetup, Severity, TabStop, WalkEnd } from "./types.js";
 
@@ -1344,7 +1344,9 @@ async function auditPage(context: BrowserContext, url: string, guarded: boolean,
     const kept = limitPerRule(walk.issues, all);
     if (walk.unmeasured) all.push(`Focus visibility could not be determined at ${walk.unmeasured} tab stop(s).`);
     return { ...buildReport({ target: url, mode: "browser", issues: [...issues, ...kept],
-      tabOrder: walk.stops.map(({ key: _key, ...stop }) => stop), structure, notes: [...all, ...walk.notes, ...extra] }), walkEnd: end, startsMidPage: walk.startsMidPage, mouseOnlyChecked,
+      tabOrder: walk.stops.map(({ key: _key, ...stop }) => stop), structure, notes: [...all, ...walk.notes, ...extra] }),
+      byRule: countByRule([...issues, ...walk.issues]), // including those limitPerRule left out
+      walkEnd: end, startsMidPage: walk.startsMidPage, mouseOnlyChecked,
       ...(setup.viewport || setup.waitFor || setup.click?.length ? { setup } : {}) };
   };
   progress.report = () => report([`The audit ran out of time after ${walk.stops.length} tab stop(s), so this report is incomplete. ${end === "capped" ? "Later controls were not walked, and not" : "Not"} every control was checked for mouse-only access.`]);

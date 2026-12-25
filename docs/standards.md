@@ -17,23 +17,29 @@ It only shows which findings map to criteria a mandate references.
 | `ca-manitoba` | Canada (Manitoba) | 2.1 AA | law | Organizations with one or more employees in Manitoba. | 2023-05-01: Government departments<br>2024-05-01: Government agencies, health authorities, larger cities, educational institutions and libraries<br>2025-05-01: All other covered organizations | [primary](https://web2.gov.mb.ca/laws/regs/current/047-2022.php?lang=en), 2026-12-25 |
 | `ca-federal` | Canada (federal) | 2.1 AA | law | Federally regulated entities. | 2027-12-05: Federal public sector web pages<br>2028-12-05: Federally regulated private sector with 100 or more employees | [primary](https://gazette.gc.ca/rp-pr/p2/2025/2025-12-17/html/sor-dors255-eng.html), 2026-12-25 |
 | `in-sebi` | India | 2.1 AA | law | SEBI-regulated entities. | 2027-01-31: Appoint an IAAP-certified auditor, audit and remediate | [primary](https://www.sebi.gov.in/sebi_data/attachdocs/oct-2026/1793363799724.pdf), 2026-12-25 |
-| `il-si-5568` | Israel | 2.0 AA, without 1.2.4, 1.2.5, 3.1.2 | law | Providers of a public service, including many businesses; turnover-based exemptions exist. | none | [primary](https://www.gov.il/BlobFolder/guide/accommodating_service_providing_rules/he/sitedocs_service_acessibility_regulations.pdf), 2026-12-25 |
+| `il-si-5568` | Israel | 2.0 AA, without 1.2.4, 1.2.5, 3.1.2 | law | Providers of a public service, including many businesses; turnover-based exemptions exist. | none | [primary](https://www.gov.il/BlobFolder/legalinfo/israeli_accessibility_standards_pdf/he/sitedocs_si-5568-1-september-2023.pdf), 2026-12-25 |
 | `au-dda` | Australia | 2.2 AA | guidance | Organizations providing goods, services or facilities. The Act binds them; the guidelines themselves do not. | none | [primary](https://humanrights.gov.au/resource-hub/by-resource-type/guidelines-and-standards/guides-and-standards-disability-rights/chapter-3-standards-and-guidelines-digital-accessibility), 2026-12-25 |
 | `jp-jis-x-8341-3` | Japan | 2.0 AA | guidance | Voluntary for private businesses, which still have reasonable accommodation duties. | none | [secondary](https://waic.jp/wp-content/uploads/2026/09/what-is-jis-x-8341-3.pdf), 2026-12-25 |
 
 ## Confirm before relying on these
 
-- **"primary" means the official publisher's page was read** and supports the WCAG version and dates.
+- **"primary" means the linked page is the official publisher's and was read.** Where another
+  document supports part of an entry, it is named below.
   The Ontario and Australia pages were read through an extraction tool, not word for word.
 - **Japan** is the one entry without an official source: the page is from WAIC, the committee that
   works on the standard. The text of JIS X 8341-3 was not read.
 - **EU:** the Official Journal cites EN 301 549 V3.2.1 (WCAG 2.1) for the Web Accessibility
   Directive only. We found no citation for the Accessibility Act, and none of V4.1.1 (WCAG 2.2).
+  The June 2025 date comes from [Directive (EU) 2019/882](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:32019L0882).
 - **India:** the October 2026 circular with the current date was read at SEBI. The July 2025
   circular that names WCAG was read in a copy published by an industry association.
 - **Canada (federal):** the regulation names CAN/ASC-EN 301 549, not a WCAG version. WCAG 2.1 is
   inferred from the edition that standard is based on, and the reference follows later editions.
-- **Israel:** we did not confirm that the regulations file is the latest consolidated version.
+- **Israel:** the link is SI 5568 itself, which moves the levels of some criteria. The duty to meet it at AA
+  is in [regulation 35A](https://www.gov.il/BlobFolder/guide/accommodating_service_providing_rules/he/sitedocs_service_acessibility_regulations.pdf);
+  we did not confirm that this file is the latest consolidated version.
+- **Ontario:** 1.2.4 and 1.2.5 are left out for most organizations, but not for the Government of Ontario
+  and the Legislative Assembly.
 - **Not covered yet:** US state laws (for example Colorado HB21-1110), other Canadian
   provinces, the US Air Carrier Access Act and CVAA, and sector rules such as India's RBI circular.
 - **WCAG 3.0** is still a W3C draft and no mandate here references it.

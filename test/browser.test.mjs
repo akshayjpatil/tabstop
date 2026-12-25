@@ -5,6 +5,7 @@ import { registerHooks } from "node:module";
 import { readFile } from "node:fs/promises";
 import { auditUrlBrowser } from "../dist/browser.js";
 import * as net from "../dist/net.js";
+import { auditSource } from "../dist/engine.js";
 import { skipReason } from "./chromium.mjs";
 
 const FIXTURES = new URL("./fixtures/browser/", import.meta.url);
@@ -237,6 +238,12 @@ browserTest("says so when the walk is capped", async () => {
   const r = await audit("many.html");
   assert.ok(r.tabOrder.length <= 200 && r.tabOrder.length > 50, String(r.tabOrder.length));
   assert.match(r.notes.join(" "), /capped/);
+});
+
+browserTest("repeated findings are all counted, even those left out of the list", async () => {
+  const r = await auditSource(`<!doctype html><html lang="en"><title>t</title><main><h1>Many</h1>${'<div onclick="go()">Open</div>'.repeat(60)}</main></html>`, { mode: "browser" });
+  assert.equal(r.issues.filter(i => i.rule === "keyboard-unreachable").length, 50);
+  assert.equal(r.byRule.find(g => g.rule === "keyboard-unreachable").count, 60);
 });
 
 browserTest("content that external CSS or insertRule hides is not reported", async () => {
