@@ -1086,7 +1086,7 @@ class KeyboardWalk {
         "Add a :focus-visible style, e.g. `outline: 2px solid; outline-offset: 2px`, with at least 3:1 contrast against adjacent colors, and check an ancestor's overflow does not clip it.", seen.html);
     }
     if (seen.inoperable) this.addIssue("keyboard-inoperable", "serious", "2.1.1 Keyboard",
-      `Tab stop ${index} (${label}) responds to mouse clicks, but nothing on the page handles key presses for it, so Enter and Space do nothing.`, selector,
+      `Tab stop ${index} (${label}) responds to mouse clicks, but no keyboard handler was found for it, so Enter and Space most likely do nothing. The keys were not pressed, because that could trigger the action.`, selector,
       'Use a <button type="button"> (or <a href> for navigation), which works with the keyboard by itself. If the element cannot change, handle keydown for Enter, and for Space unless it is a link.', seen.html, name);
     if (seen.small) this.addIssue("target-size", "serious", "2.5.8 Target Size (Minimum)",
       `Tab stop ${index} (${label}) is ${seen.small.width}×${seen.small.height}px and too close to another target; WCAG 2.2 asks for 24×24px or equivalent spacing.`, selector,

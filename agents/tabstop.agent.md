@@ -1,6 +1,6 @@
 ---
 name: tabstop
-description: Accessibility agent that tabs through your page — WCAG 2.2 AA audits, keyboard tab-order walkthroughs, and safe deterministic fixes.
+description: Accessibility agent that tabs through your page — automated WCAG 2.2 AA checks, keyboard tab-order walkthroughs, and safe deterministic fixes.
 tools: ["tabstop/*", "search", "edit"]
 ---
 

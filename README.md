@@ -60,7 +60,7 @@ node dist/cli.js audit test/fixtures/inaccessible.html --mode browser   # demo
 | Needs Chromium | No | Yes |
 | Tab order | Predicted from the markup | Measured by pressing Tab |
 | Contrast | Not measured | axe-core, on the rendered page |
-| Keyboard trap (2.1.2), control Tab cannot reach or keys cannot use (2.1.1), obscured focus (2.4.11) | Not measured | Checked |
+| Keyboard trap (2.1.2), control Tab cannot reach or has no key handler (2.1.1), obscured focus (2.4.11) | Not measured | Checked |
 | Focus visibility, target size (2.5.8) | Source heuristic for `outline:none` only | Measured |
 
 HTML passed to the MCP tools can be checked in either mode too. In a browser it
@@ -87,14 +87,16 @@ npx -y tabstop audit https://example.com --wait-for ".results"              # co
 ```
 
 `--click` can be repeated and clicks in the order given; each selector must match
-one element. These options need a browser, and `tabstop diff` applies them to both
+one element. `--viewport` changes the window size only: it does not imitate touch, pixel
+density or a mobile browser. These options need a browser, and `tabstop diff` applies them to both
 versions. If a step cannot be done, the run stops with exit code `2`.
 
 ## What it checks
 
 - **Keyboard** — the table above, plus positive-`tabindex` hijacks and unnamed stops.
-  A custom control that Tab reaches but Enter and Space do not work is reported when
-  nothing from the control up to the window listens for keys. A page-wide key listener
+  A custom control that Tab reaches and a click works is reported when nothing from the
+  control up to the window listens for keys. This reads the handlers; tabstop does not press
+  Enter or Space, because that could submit or delete something. A page-wide key listener
   could be what handles them, so on such pages this is not reported: try it by hand.
 - **axe-core** WCAG 2.0/2.1/2.2 A+AA rules (roles, ARIA, names, contrast in browser mode…).
 - **Structure** — heading order, `<h1>`, landmarks, page title, `lang`. HTML without a doctype, `<html>`, `<head>` or `<body>`
@@ -111,7 +113,7 @@ count the listed findings of each rule. (A keyboard rule lists at most 50; the N
 `tabstop diff <before> <after>` tabs through two versions of a page (URLs or
 HTML files) in a real browser and reports tab stops that were lost, added,
 reordered, trapped, or are without visible focus, and new controls only a mouse
-can use: those Tab cannot reach, and those where Enter and Space do nothing. It exits `1` on any of these except added stops (`--fail-on` changes
+can use: those Tab cannot reach, and those with no handler for Enter or Space. It exits `1` on any of these except added stops (`--fail-on` changes
 that). It exits `2` if nothing was found but only part of the page could be
 checked: the walk gave up, a trap or open dialog held it, or not every control
 could be checked for mouse-only access. A site that always opens a dialog on load

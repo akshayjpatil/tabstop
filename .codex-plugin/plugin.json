@@ -1,7 +1,7 @@
 {
   "name": "tabstop",
   "version": "0.2.0",
-  "description": "The accessibility agent that tabs through your page. WCAG 2.2 AA audits, keyboard tab-order walkthroughs, and safe deterministic fixes.",
+  "description": "The accessibility agent that tabs through your page. Automated WCAG 2.2 AA checks, keyboard tab-order walkthroughs, and safe deterministic fixes.",
   "author": { "name": "Akshay Patil", "url": "https://github.com/akshayjpatil" },
   "homepage": "https://github.com/akshayjpatil/tabstop",
   "license": "MIT",

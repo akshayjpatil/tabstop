@@ -68,7 +68,7 @@ for (const target of ["document", "window"]) browserTest(`a key listener on the 
 browserTest("a button that became a clickable div with tabindex fails the diff", async () => {
   const d = await compareTargets({ html: page('<button id="save" onclick="go()">Save</button>') }, { html: page('<div id="save" role="button" tabindex="0" onclick="go()">Save</div>') });
   assert.deepEqual(diffFailures(d), ["inoperable"]);
-  assert.match(toDiffMarkdown(d), /❌[\s\S]*Enter and Space do nothing on these \(1\)/);
+  assert.match(toDiffMarkdown(d), /❌[\s\S]*No handler for Enter or Space was found on these \(1\)/);
   assert.deepEqual([d.lost, d.unreachable], [[], []]);
 });
 
