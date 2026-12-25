@@ -82,7 +82,9 @@ for a package that already exists:
 ## Hosting the remote MCP 🌐 (unlocks ChatGPT/Perplexity/reviewers)
 
 ```bash
-TABSTOP_ALLOWED_HOSTS=tabstop.example.com docker compose up --build --detach
+export TABSTOP_ALLOWED_HOSTS=tabstop.example.com TABSTOP_TRUSTED_PROXY_HOPS=1 TABSTOP_ALLOW_UNAUTHENTICATED=0
+export TABSTOP_OAUTH_ISSUER=https://id.example.com TABSTOP_OAUTH_RESOURCE=https://tabstop.example.com/mcp   # or TABSTOP_ACCESS_TOKENS, below
+docker compose up --build --detach
 # → POST http://127.0.0.1:8080/mcp   ·   GET /health
 ```
 
@@ -90,24 +92,116 @@ TABSTOP_ALLOWED_HOSTS=tabstop.example.com docker compose up --build --detach
 read-only file system and with memory and process limits. It publishes the port
 on loopback only, for an HTTPS proxy such as Caddy on the same machine. Hosts
 that take an image instead (Fly.io, Render, Cloud Run) do not read that file:
-set the same limits and `TABSTOP_ALLOWED_HOSTS` there. The memory limit matters
-most: tabstop limits its own processes, but one page can make Chromium use several
-gigabytes.
-
-Before anyone else can reach it, also put these in front, because tabstop has none
-of them: authentication, a rate limit per client, and egress rules that block
-your private network, the cloud metadata address and the host's own public address
-(tabstop refuses its own addresses, but a container cannot see the host's).
+set the same limits and variables there. The memory limit matters most: tabstop
+limits its own processes, but one page can make Chromium use several gigabytes.
 
 The image runs as a non-root user and includes Debian's Chromium. It sets
 `TABSTOP_NO_SANDBOX=1`, because Chromium's own sandbox generally cannot start
 under Docker's default seccomp profile, so the container is the isolation
 boundary for untrusted pages. Mount no secrets in it.
 
-`audit_url` fetches any URL it is given. The HTTP server refuses private-network
-addresses unless `TABSTOP_ALLOW_PRIVATE_NETWORK=1`; the egress rules are the
-second line of defence. Add OAuth (dynamic client registration) to tabstop itself
-before any write-capable tool ships.
+### Who may use it
+
+When it listens on anything but loopback, as the image does, the server refuses to
+start until one of these is set. `/health` always stays open and tells only the version.
+
+**OAuth**, for public use and for clients that sign people in. tabstop is only the
+resource server of the
+[MCP authorization specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization);
+an authorization server that you choose signs people in and issues the tokens.
+
+- `TABSTOP_OAUTH_ISSUER`: its issuer, exactly as its metadata spells it, including
+  any slash at the end.
+- `TABSTOP_OAUTH_RESOURCE`: the public URL of the MCP endpoint, e.g.
+  `https://tabstop.example.com/mcp`. The proxy must pass `/mcp` and
+  `/.well-known/oauth-protected-resource` (with everything below it) to tabstop.
+- `TABSTOP_OAUTH_SCOPE` (optional): scopes a token must have, separated by spaces.
+- `TABSTOP_OAUTH_JWKS_URL` (optional): where the signing keys are, if the
+  authorization server publishes no metadata.
+
+In the authorization server, register that resource URL as an API (also called an
+audience or a resource). Access tokens must be JWTs signed with a public-key
+algorithm (RSA, ECDSA or EdDSA), with that URL in `aud` and with `sub` and `exp`.
+Opaque tokens are not supported. A server that can only put its own identifier in
+`aud`, as Microsoft Entra does in its v2.0 tokens, does not work directly. MCP
+clients also need a way to register: client ID metadata documents, dynamic
+registration, or a client ID you give them. That is a feature of the authorization
+server, not of tabstop.
+
+If the authorization server cannot be reached, requests get a 503 once the cached
+keys are 10 minutes old. A new signing key is accepted within 30 seconds. A revoked
+token works until it expires, so keep token lifetimes short.
+
+**Static tokens**, for a private server or CI. tabstop keeps only their hashes:
+
+```bash
+token="$(openssl rand -base64 32)"                                       # give this to the client
+printf %s "$token" | openssl dgst -sha256 -r | cut -d ' ' -f 1           # put this in the setting
+export TABSTOP_ACCESS_TOKENS="ci:<hash>,ada:<hash>"                      # or the absolute path of a file, one per line
+```
+
+The client sends `Authorization: Bearer <token>`. Always generate tokens like this:
+a hash protects only what cannot be guessed. Tokens shorter than 32 characters are
+never accepted. To replace a token, list the new hash under the same name next to
+the old one, restart, and remove the old one later. Changes need a restart.
+
+Both kinds can be used together. A token in the URL is ignored, and tokens are not logged.
+
+`TABSTOP_ALLOW_UNAUTHENTICATED=1` starts the server without either. Use it only where
+something else keeps strangers out. It does not switch off authentication that is
+configured.
+
+### Limits per client
+
+A client is the token's subject or name. Without authentication it is the IP address,
+or the /64 network for IPv6.
+
+- `TABSTOP_REQUESTS_PER_MINUTE` (60). Every message of a batch counts.
+- `TABSTOP_MAX_AUDITS_PER_CLIENT` (3) running or queued at once, so that one client
+  cannot fill the queue that everyone shares.
+- `TABSTOP_AUDITS_PER_DAY` (200), in the 24 hours from a client's first audit. Every
+  tool call counts except `list_standards`.
+
+Over a limit, the answer is a 429 with `Retry-After`. Failed sign-ins are limited to
+30 a minute per address; until that passes, valid tokens from that address wait too.
+
+Behind a proxy, every request comes from the proxy's address. Set
+`TABSTOP_TRUSTED_PROXY_HOPS` to the number of proxies that append to
+`X-Forwarded-For` (1 for Caddy alone, 2 with a CDN in front of it), or all clients
+share one limit and one block. Set it only if nobody can go around the proxies, as
+otherwise clients can make up an address.
+
+The counts are kept in memory. A restart clears them, and several instances each
+count for themselves: run one, or put a shared limit in the proxy. They do not
+stop floods of connections either; that is for the proxy or CDN.
+
+### Outbound network rules
+
+`audit_url` fetches any URL it is given, and in browser mode so does the page. The
+HTTP server refuses private-network addresses unless
+`TABSTOP_ALLOW_PRIVATE_NETWORK=1`. Add rules outside the container as the second line
+of defence, because the container cannot see the host's own public address and because
+a hostile page could one day break out of the browser. Allow new connections from the
+container only to:
+
+- TCP 80 and 443, or all ports if you want to audit sites on others, on public addresses,
+- your DNS resolver, UDP and TCP 53,
+- your authorization server, if it is on a private address.
+
+Refuse everything else, for IPv4 and IPv6:
+
+- private and shared ranges: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
+  `100.64.0.0/10`, `fc00::/7`,
+- link-local, which has the cloud metadata address `169.254.169.254`:
+  `169.254.0.0/16`, `fe80::/10`. On AWS also require IMDSv2 with a hop limit of 1,
+- `168.63.129.16` on Azure,
+- the host's own addresses, including its public one, and other containers.
+
+On a Docker host, rules for the container's forwarded traffic go in the `DOCKER-USER`
+chain; traffic to the host itself passes `INPUT` instead, so it needs rules in both.
+On a cloud platform use its egress firewall or network policy, and give the service no
+cloud identity or role. Test from inside the container that the metadata address and
+the host's public address cannot be reached.
 
 ## Checklist split
 

@@ -313,7 +313,7 @@ export async function startMcp(mode: "stdio" | "http", port = envInt("PORT", 808
   console.error(`tabstop MCP (Streamable HTTP) listening on :${(http.address() as AddressInfo).port}/mcp`);
   console.error(boundToLoopback ? "tabstop: only this machine can connect. Set TABSTOP_HOST=0.0.0.0 to accept connections from others."
     : `tabstop: listening on ${bind} ${auth ? "for clients with an access token" : "without authentication. Anyone who can reach this port can run audits"}.` +
-      (allowedHosts ? "" : " Set TABSTOP_ALLOWED_HOSTS to the names it is reached by, so that web pages cannot use it through DNS rebinding."));
+      (allowedHosts || auth ? "" : " Set TABSTOP_ALLOWED_HOSTS to the names it is reached by, so that web pages cannot use it through DNS rebinding."));
   if (limited) console.error(`tabstop: each client may send ${perMinute} requests a minute, have ${concurrent} audits running or queued, and start ${daily} audits a day.`);
   if (allowPrivateNetwork) console.error("tabstop: TABSTOP_ALLOW_PRIVATE_NETWORK=1 — callers can audit private addresses. Do not expose this server publicly.");
 
