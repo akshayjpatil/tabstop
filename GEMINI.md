@@ -20,11 +20,17 @@ component, or PR:
 - `audit_url` — audit a live page (`url`, optional `format`, `mode`).
 - `audit_html` — audit raw HTML (rendered component output, a file's contents).
 - `keyboard_walkthrough` — the tab sequence only, for a `url` or `html`.
+- `keyboard_diff` — tab through two versions of a page (`before_url` or
+  `before_html`, `after_url` or `after_html`) and list what keyboard users lost.
 - `suggest_fixes` — safe deterministic fixes to HTML. Returns fixed source,
   what changed, and what still needs a human. JSX is left untouched with a TODO.
 - `list_standards` — standards/mandates for the `standard` argument. Ask where
   the user's organization operates and what kind it is before picking one;
   the report is not a compliance determination or legal advice.
+
+The tools that load a page also take `click` (selectors to click first, e.g. to
+open a menu), `wait_for` and `viewport` (e.g. `390x844`). A page is otherwise
+checked only as it loads.
 
 ## Modes
 
@@ -49,7 +55,8 @@ measured. Never present an unmeasured check as passed.
 4. Never invent content. Alt text, labels, and link text need human meaning —
    tabstop flags them as TODO. Never ship `alt="image"` or
    `aria-label="button"`.
-5. Re-audit after fixes and report the before/after score.
+5. Re-audit after fixes and report the before/after score. After changing
+   markup, styles or scripts, run `keyboard_diff`.
 
 ## CLI fallback
 
