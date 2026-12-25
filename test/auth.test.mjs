@@ -223,7 +223,7 @@ test("static tokens: from a list or a file, several per name, and never short or
     }
     await assert.rejects(auth(`ci:${sha(short)}`).authenticate([`Bearer ${short}`]), { status: 401 });
     await writeFile(file, "# nothing yet\n");
-    for (const bad of [file, join(dir, "missing"), a, `ci:${a}`, `ci:${sha("")}`, `a:${sha(a)},b:${sha(a)}`, sha(a), `:${sha(a)}`])
+    for (const bad of [file, join(dir, "missing"), a, `/${a}`, `ci:${a}`, `ci:${sha("")}`, `a:${sha(a)},b:${sha(a)}`, sha(a), `:${sha(a)}`])
       assert.throws(() => auth(bad), e => /TABSTOP_ACCESS_TOKENS|contains no tokens/.test(e.message) && !e.message.includes(a), bad);
   } finally { await rm(dir, { recursive: true }); }
 });

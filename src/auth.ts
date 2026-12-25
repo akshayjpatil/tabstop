@@ -42,7 +42,9 @@ function parseTokens(value: string): AuthConfig["tokens"] {
   let text = value, where = "TABSTOP_ACCESS_TOKENS";
   if (isAbsolute(value)) {
     where = value;
-    try { text = readFileSync(value, "utf8"); } catch (e) { throw new Error(`TABSTOP_ACCESS_TOKENS: cannot read ${value} (${(e as NodeJS.ErrnoException).code}).`); }
+    try { text = readFileSync(value, "utf8"); } catch (e) { // Without the value: a base64 token pasted here by mistake can start with a slash too.
+      throw new Error(`TABSTOP_ACCESS_TOKENS starts like an absolute path, but no file can be read there (${(e as NodeJS.ErrnoException).code}). Give name:sha256hex entries, or the path of a file of them.`);
+    }
   }
   const entries = text.split(/\r?\n/).filter(l => !l.trim().startsWith("#")).flatMap(l => l.split(",")).map(s => s.trim()).filter(Boolean);
   if (!entries.length) throw new Error(`${where} contains no tokens.`);
