@@ -4,7 +4,10 @@ import type { Exposed } from "./types.js";
 
 /** The part of a DevTools protocol accessibility node used here. */
 interface AXNode { role?: { value?: unknown }; description?: { value?: unknown }; value?: { value?: unknown }; properties?: { name: string; value: { value?: unknown } }[] }
-export interface Markup { value: string | null; describable: boolean; current: string; position?: { index: number; of?: number } }
+export interface Markup { value: string | null; describable: boolean; current: string; position?: { index: number; of?: number };
+  /** The contents of every field that this control's name, description or value can take in. Never to be reported: it is there to be
+   *  taken out of what a screen reader said. Null when they cannot all be known. */
+  typed: string[] | null }
 
 /** Runs in the page on the focused element, so it must not reference anything outside its own body.
  *  Returns what the protocol leaves out (aria-current, position) and what may be repeated without giving away what someone typed. */
@@ -20,7 +23,8 @@ export function readMarkup(this: Element, description: string): Markup {
 
   // A description takes in the text of what it points at, the contents of fields included.
   const root = Node.prototype.getRootNode.call(this) as Document | ShadowRoot;
-  const describedBy: Element[] = (this as any).ariaDescribedByElements ?? attr("aria-describedby").split(/\s+/).map(id => root.getElementById(id)).filter(e => !!e);
+  const referenced = (name: string) => attr(name).split(/\s+/).map(id => root.getElementById(id)).filter(e => !!e);
+  const describedBy: Element[] = (this as any).ariaDescribedByElements ?? referenced("aria-describedby");
   // A closed shadow root cannot be looked into, so it may hold one.
   const closed = (e: Element) => e.localName.includes("-") && !e.shadowRoot;
   const filled = describedBy.some(e => typed(e).some(contents) || [e, ...e.querySelectorAll("*")].some(closed));
@@ -33,9 +37,15 @@ export function readMarkup(this: Element, description: string): Markup {
   else if (matches('input[type="range"],[role="slider"],[role="spinbutton"],[role="scrollbar"],[role="progressbar"],[role="meter"]') && !typed(this).length)
     value = attr("aria-valuetext") || (matches("input") ? (this as HTMLInputElement).value : /^-?[\d.]+$/.exec(attr("aria-valuenow"))?.[0] ?? null);
 
+  const around = [this, ...describedBy, ...referenced("aria-labelledby"), ...(this as HTMLInputElement).labels ?? []];
+  // Dates, times and colours are spoken in words of their own, so they could not be recognised in speech.
+  const reworded = 'input[type="date"],input[type="time"],input[type="month"],input[type="week"],input[type="datetime-local"],input[type="color"]';
+  const unknown = matches("iframe") || around.some(e => [e, ...e.querySelectorAll("*")].some(closed) || typed(e).some(t => t.matches(reworded) && contents(t)));
+
   const whole = (name: string) => (/^[1-9]\d*$/.test(attr(name)) ? Number(attr(name)) : undefined);
   const index = whole("aria-posinset"), of = whole("aria-setsize");
-  return { value, describable, current: attr("aria-current").toLowerCase(), ...(index ? { position: { index, ...(of ? { of } : {}) } } : {}) };
+  return { value, describable, current: attr("aria-current").toLowerCase(), ...(index ? { position: { index, ...(of ? { of } : {}) } } : {}),
+    typed: unknown ? null : around.flatMap(typed).map(contents).filter(c => c) };
 }
 
 const STATES = ["expanded", "checked", "pressed", "selected", "disabled", "required", "invalid", "hasPopup", "readonly"];

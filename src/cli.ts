@@ -21,6 +21,9 @@ Usage:
                                       [page options]
   tabstop diff <before> <after> [--json] [--fail-on LIST] [--label TEXT] [page options]
                                       Compare the keyboard walk of two versions of a page (needs a browser)
+  tabstop announce <url|file.html> [--json] [page options]
+                                      Record what a real screen reader says at each tab stop. Needs Guidepup and a
+                                      desktop. It takes over this computer's screen reader until it is done
   tabstop standards                   List the standards and mandates --standard accepts
   tabstop mcp [--http] [--port N]     Start the MCP server (stdio default)
   tabstop --help | --version
@@ -56,7 +59,7 @@ const OPTIONS = {
   click: { type: "string", multiple: true }, "wait-for": { type: "string" }, viewport: { type: "string" },
 } as const;
 const PAGE_FLAGS = ["click", "wait-for", "viewport"];
-const COMMAND_FLAGS: Record<string, string[]> = { audit: ["json", "md", "fix", "mode", "min-score", "standard", ...PAGE_FLAGS], diff: ["json", "md", "fail-on", "label", ...PAGE_FLAGS], standards: [], mcp: ["http", "port"] };
+const COMMAND_FLAGS: Record<string, string[]> = { audit: ["json", "md", "fix", "mode", "min-score", "standard", ...PAGE_FLAGS], diff: ["json", "md", "fail-on", "label", ...PAGE_FLAGS], announce: ["json", "md", ...PAGE_FLAGS], standards: [], mcp: ["http", "port"] };
 
 /** A number option within a range, or undefined when not given. */
 function numberOption(flag: string, value: string | undefined, max: number, integer: boolean): number | undefined {
@@ -106,8 +109,8 @@ async function main() {
   const { values, positionals: [cmd, ...args] } = parseArgs({ options: OPTIONS, allowPositionals: true });
   if (values.version) { console.log(VERSION); return; }
   if (values.help || (!cmd && !Object.keys(values).length)) { console.log(HELP); return; }
-  if (!cmd) throw new Error("No command given. Use audit, diff, standards or mcp; see tabstop --help.");
-  if (!Object.hasOwn(COMMAND_FLAGS, cmd)) throw new Error(`Unknown command "${cmd}". Use audit, diff, standards or mcp; see tabstop --help.`);
+  if (!cmd) throw new Error("No command given. Use audit, diff, announce, standards or mcp; see tabstop --help.");
+  if (!Object.hasOwn(COMMAND_FLAGS, cmd)) throw new Error(`Unknown command "${cmd}". Use audit, diff, announce, standards or mcp; see tabstop --help.`);
   const misplaced = Object.keys(values).find(f => !COMMAND_FLAGS[cmd].includes(f));
   if (misplaced) throw new Error(`--${misplaced} does not apply to tabstop ${cmd}.`);
 
@@ -143,7 +146,7 @@ async function main() {
     return;
   }
 
-  if (args.length !== 1) throw new Error(args.length ? "Give one URL or file at a time." : "Give a URL or an HTML file to audit.");
+  if (args.length !== 1) throw new Error(args.length ? "Give one URL or file at a time." : `Give a URL or an HTML file to ${cmd === "announce" ? "listen to" : "audit"}.`);
   const minScore = numberOption("min-score", values["min-score"], 100, false);
   if (values.standard !== undefined) getStandard(values.standard); // fail before any file is touched
   const needsBrowser = Object.keys(setup).length > 0;
@@ -152,8 +155,21 @@ async function main() {
   if (needsBrowser && mode === "dom") throw new Error("--click, --wait-for and --viewport need a browser, so they do not work with --mode dom.");
   const target = /^file:\/\//i.test(args[0]) ? fileURLToPath(args[0]) : args[0];
   const isUrl = /^https?:\/\//i.test(target);
-  if (!isUrl && /^[a-z][a-z\d+.-]+:\/\//i.test(target)) throw new Error("Only http:// and https:// URLs, or local files, can be audited.");
+  if (!isUrl && /^[a-z][a-z\d+.-]+:\/\//i.test(target)) throw new Error(`Only http:// and https:// URLs, or local files, can be ${cmd === "announce" ? "opened" : "audited"}.`);
   if (isUrl && values.fix) throw new Error("--fix works on local files only.");
+
+  if (cmd === "announce") {
+    if (!isUrl) await readTarget(target);
+    const { announce, loadScreenReader, toAnnounceMarkdown, wasInterrupted } = await import("./announce.js");
+    const reader = await loadScreenReader();
+    console.error(`tabstop: starting ${reader.name} and a browser window. A screen reader that is already running is stopped first, and started again at the end. Leave the keyboard and mouse alone until this is done. Ctrl+C stops it.`);
+    const heard = await announce(reader, isUrl ? target : pathToFileURL(resolve(target)).href, { target, ...setup }).catch(e => { if (wasInterrupted(e)) return null; throw e; });
+    if (!heard) { console.error("tabstop: stopped before the end, so there is no report."); process.exitCode = 130; return; }
+    console.log(values.json ? JSON.stringify(heard, null, 2) : toAnnounceMarkdown(heard));
+    if (heard.problems) process.exitCode = 1;
+    else if (!heard.complete) process.exitCode = 2;
+    return;
+  }
 
   const bytes = isUrl ? null : await readTarget(target);
   const source = !bytes ? "" : values.fix ? await fixFile(target, bytes) : decodeHtml(bytes);

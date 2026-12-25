@@ -2,7 +2,7 @@ import { inflateSync } from "node:zlib";
 import axe from "axe-core";
 import type { Browser, BrowserContext, CDPSession, Frame, LaunchOptions, Page } from "playwright-core";
 import { AXE_OPTIONS, auditHtml, axeToIssues, buildReport, COMPONENT_NOTE, explainedByContext, isPageRule, isWholePage, pageFactIssues, VAGUE_LINK, type PageFacts } from "./engine.js";
-import { describeExposed, readMarkup } from "./exposed.js";
+import { describeExposed, readMarkup, type Markup } from "./exposed.js";
 import { startGuardProxy } from "./net.js";
 import type { AuditOptions, AuditReport, Exposed, Issue, PageSetup, Severity, TabStop, WalkEnd } from "./types.js";
 
@@ -795,7 +795,7 @@ async function openPage(context: BrowserContext, url: string, guarded: boolean, 
   // Given HTML gets an origin of its own, so it can reach neither local files nor a real site's storage.
   if (html !== undefined) await context.route(`${INLINE_URL}**`, route => (route.request().url() === INLINE_URL && route.request().isNavigationRequest()
     ? route.fulfill({ contentType: "text/html; charset=utf-8", body: html }) : route.fulfill({ status: 404, body: "" })).catch(() => {}));
-  const page = await context.newPage();
+  const page = context.pages()[0] ?? await context.newPage();
   page.on("dialog", d => { d.dismiss().catch(() => {}); });
   context.on("page", popup => { if (popup !== page) popup.close().catch(() => {}); });
   let blocked: string | null = null;
@@ -870,6 +870,12 @@ async function runAxe(page: Page, frames: Frame[]): Promise<Issue[]> {
 // ---------------------------------------------------------------------------
 
 interface Stop extends TabStop { key: string }
+export interface FocusedStop extends Pick<TabStop, "selector" | "tag" | "role" | "exposed"> {
+  seen: boolean; opaque: boolean;
+  /** Null when Chromium's accessibility tree could not be read here. */
+  name: string | null;
+  typed: Markup["typed"];
+}
 
 class KeyboardWalk {
   stops: Stop[] = [];
@@ -912,7 +918,7 @@ class KeyboardWalk {
     }
   }
 
-  private async press(key: string): Promise<FocusInfo | null> {
+  async press(key: string): Promise<FocusInfo | null> {
     await withTimeout(this.page.keyboard.press(key), CALL_TIMEOUT, `Pressing ${key}`);
     const focus = await this.readFocus();
     if (focus) await call(focus.frame, "settle").catch(() => {});
@@ -928,6 +934,17 @@ class KeyboardWalk {
     await call(focus.frame, "mutedBlur", focus.id);
     await call(focus.frame, "mutedFocus", focus.id);
     return this.readFocus();
+  }
+
+  /** For tabstop announce: the control that has focus as the browser describes it, without the checks that would move focus. */
+  async describeFocus(): Promise<FocusedStop | null> {
+    const focus = await this.readFocus();
+    if (!focus) return null;
+    const { seen, opaque } = focus, basics = await call(focus.frame, "visit");
+    const identity = await withTimeout(this.accessibleIdentity(focus), CALL_TIMEOUT, "Accessibility tree").catch(() => null);
+    const markup = await withTimeout(focus.frame.evaluate(`(${readMarkup}).call(window.__tabstop.activeElement(), "")`) as Promise<Markup>, CALL_TIMEOUT, "Page script").catch(() => null);
+    return { seen, opaque, selector: (await this.prefix(focus.frame)) + focus.selector, tag: basics.tag, role: identity ? identity.role : basics.role,
+      name: identity?.name ?? null, ...(identity?.exposed ? { exposed: identity.exposed } : {}), typed: markup?.typed ?? null };
   }
 
   async prefix(frame: Frame): Promise<string> {
@@ -1414,4 +1431,35 @@ async function auditInBrowser(url: string, opts: AuditOptions, { runTimeoutMs = 
     if (browser) await withTimeout(browser.close(), 10_000, "Closing the browser").catch(() => {});
     await guard?.close().catch(() => {});
   }
+}
+
+/** A page in a browser that assistive technology can read, for tabstop announce. */
+export interface TabbedPage {
+  browser: string; startsMidPage: boolean;
+  tab(): Promise<unknown>;
+  focused(): Promise<FocusedStop | null>;
+}
+export interface SpokenBrowser {
+  page: Page; pid: number | undefined;
+  open(url: string, setup: PageSetup): Promise<TabbedPage>;
+  close(): Promise<void>;
+}
+/** Nothing here ends the process on Ctrl+C, as Playwright would: the screen reader has to be stopped first. */
+export async function openSpokenBrowser(setup: PageSetup, headless: boolean): Promise<SpokenBrowser> {
+  const playwright = await import("playwright-core").catch(() => null);
+  if (!playwright) throw unavailable("playwright-core is not installed. Run `npm install playwright-core` to use tabstop announce.");
+  const browser = await launchBrowser(playwright.chromium, { headless, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
+    // Chromium turns its accessibility support on when it notices a screen reader, which can be too late for the first page.
+    args: ["--force-renderer-accessibility"], env: { ...process.env as Record<string, string>, ACCESSIBILITY_ENABLED: "1" } });
+  const close = () => withTimeout(browser.close(), 10_000, "Closing the browser").catch(() => {});
+  try {
+    const context = await browser.newContext({ viewport: setup.viewport ?? VIEWPORT, acceptDownloads: false });
+    const page = await context.newPage(), system = await browser.newBrowserCDPSession();
+    const { processInfo } = await system.send("SystemInfo.getProcessInfo");
+    return { page, pid: processInfo.find(p => p.type === "browser")?.id, close, open: async (url, setup) => {
+      await openPage(context, url, false, setup);
+      const cdp = await context.newCDPSession(page), walk = new KeyboardWalk(page, cdp, page.viewportSize() ?? VIEWPORT);
+      return { browser: `Chromium ${browser.version()}`, startsMidPage: await call(page.mainFrame(), "startsMidPage"), tab: () => walk.press("Tab"), focused: () => walk.describeFocus() };
+    } };
+  } catch (e) { await close(); throw e; }
 }
