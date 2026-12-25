@@ -16,6 +16,18 @@ export interface TabStop {
   name: string; tabindex: number | null; focusVisible: boolean | null;
   /** Browser mode: the link target or field name, which tells controls apart when their text changes. */
   hint?: string;
+  /** Browser mode: what the browser hands to assistive technology besides role and name. Absent when it could not be read. */
+  exposed?: Exposed;
+}
+/** Read from the browser. It is not what a screen reader says: that varies with the screen reader and its settings. */
+export interface Exposed {
+  /** Such as { expanded: false, haspopup: "menu" }. Empty when there are none. */
+  states: Record<string, string | boolean>;
+  description?: string;
+  /** Only of select lists, sliders and the like. Never what someone typed. */
+  value?: string;
+  level?: number;
+  position?: { index: number; of?: number };
 }
 /** How a browser keyboard walk ended: the whole page, held by a modal or a trap, or given up. */
 export type WalkEnd = "complete" | "modal" | "trap" | "capped" | "stopped" | "lost";

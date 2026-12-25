@@ -2,8 +2,9 @@ import { inflateSync } from "node:zlib";
 import axe from "axe-core";
 import type { Browser, BrowserContext, CDPSession, Frame, LaunchOptions, Page } from "playwright-core";
 import { AXE_OPTIONS, auditHtml, axeToIssues, buildReport, COMPONENT_NOTE, explainedByContext, isPageRule, isWholePage, pageFactIssues, VAGUE_LINK, type PageFacts } from "./engine.js";
+import { describeExposed, readMarkup } from "./exposed.js";
 import { startGuardProxy } from "./net.js";
-import type { AuditOptions, AuditReport, Issue, PageSetup, Severity, TabStop, WalkEnd } from "./types.js";
+import type { AuditOptions, AuditReport, Exposed, Issue, PageSetup, Severity, TabStop, WalkEnd } from "./types.js";
 
 const VIEWPORT = { width: 1280, height: 800 };
 const NAV_TIMEOUT = 30_000;
@@ -177,12 +178,13 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
       clean($(el).getAttribute("alt")) || clean($(el).getAttribute("title"));
   }
   /** Takes the contents of fields out of a name Chromium computed. It puts the value of any other field inside a label
-   *  into the name, as words of its own, but never the field's own value, unless aria-labelledby points back at it. */
+   *  into the name, as words of its own, and of any field aria-labelledby points at, which can be the field itself. */
   function withoutFieldValues(el: Element, name: string): string {
     if (clean(name) === simpleName(el)) return clean(name); // made of text alone, and that text may well equal a value
-    const own = $(el).id && ($(el).getAttribute("aria-labelledby") || "").split(/\s+/).includes($(el).id) ? [el] : [];
-    const inside = [el, ...($(el as HTMLInputElement).labels ?? [])].flatMap(s => [...s.querySelectorAll(TEXT_ENTRY)]).filter(f => f !== el);
-    for (const field of new Set([...own, ...inside])) {
+    const root = $(el).getRootNode() as Document | ShadowRoot;
+    const named = ($(el).getAttribute("aria-labelledby") || "").split(/\s+/).map(id => root.getElementById(id)).filter(e => !!e);
+    const inside = [el, ...($(el as HTMLInputElement).labels ?? []), ...named].flatMap(s => [...s.querySelectorAll(TEXT_ENTRY)]).filter(f => f !== el);
+    for (const field of new Set([...named.filter(e => $(e).matches(TEXT_ENTRY)), ...inside])) {
       const value = ((field as HTMLInputElement).value || "").replace(/\s+/g, " ").trim();
       const padded = ` ${name} `.replace(/\s+/g, " "), at = value ? padded.lastIndexOf(` ${value} `) : -1;
       if (at >= 0) name = padded.slice(0, at) + padded.slice(at + value.length + 1);
@@ -954,8 +956,8 @@ class KeyboardWalk {
     return width >= 1 && height >= 1 ? { x: left, y: top, width, height } : null;
   }
 
-  /** Role and name from Chromium's own accessibility tree; null where the main DevTools session cannot see the element. */
-  private async accessibleIdentity(focus: FocusInfo): Promise<{ role: string | null; name: string } | null> {
+  /** Role, name and what else is exposed, from Chromium's own accessibility tree; null where the main DevTools session cannot see the element. */
+  private async accessibleIdentity(focus: FocusInfo): Promise<{ role: string | null; name: string; exposed?: Exposed } | null> {
     const { result } = await this.cdp.send("Runtime.evaluate", { expression: "window.__tabstop.activeAcrossFrames()", objectGroup: "tabstop" });
     if (!result.objectId) return null;
     const check = await this.cdp.send("Runtime.callFunctionOn", { objectId: result.objectId, returnByValue: true,
@@ -966,9 +968,10 @@ class KeyboardWalk {
     if (!node || node.ignored) return null;
     const name = await this.cdp.send("Runtime.callFunctionOn", { objectId: result.objectId, returnByValue: true, arguments: [{ value: String(node.name?.value ?? "") }],
       functionDeclaration: "function (name) { return window.__tabstop.windowOf(this).__tabstop.withoutFieldValues(this, name) }" });
+    const markup = await this.cdp.send("Runtime.callFunctionOn", { objectId: result.objectId, returnByValue: true, arguments: [{ value: String(node.description?.value ?? "") }], functionDeclaration: String(readMarkup) });
     const role = String(node.role?.value ?? "");
     // Capitalised values are Chromium internals (e.g. DisclosureTriangle), not ARIA roles.
-    return { role: /^[a-z]+$/.test(role) && role !== "generic" && role !== "none" ? role : null, name: String(name.result.value ?? "") };
+    return { role: /^[a-z]+$/.test(role) && role !== "generic" && role !== "none" ? role : null, name: String(name.result.value ?? ""), ...(markup.exceptionDetails ? {} : { exposed: describeExposed(node, markup.result.value) }) };
   }
 
   // --- Focus visibility ---
@@ -1091,7 +1094,7 @@ class KeyboardWalk {
     if (seen.small) this.addIssue("target-size", "serious", "2.5.8 Target Size (Minimum)",
       `Tab stop ${index} (${label}) is ${seen.small.width}×${seen.small.height}px and too close to another target; WCAG 2.2 asks for 24×24px or equivalent spacing.`, selector,
       "Increase the clickable area to at least 24×24px (44×44px recommended), or add spacing around it.", seen.html);
-    this.stops.push({ key: focus.key, index, selector, tag: seen.tag, role, name, tabindex: seen.tabindex, focusVisible, ...(seen.hint ? { hint: seen.hint } : {}) });
+    this.stops.push({ key: focus.key, index, selector, tag: seen.tag, role, name, tabindex: seen.tabindex, focusVisible, ...(seen.hint ? { hint: seen.hint } : {}), ...(identity?.exposed ? { exposed: identity.exposed } : {}) });
   }
 
   // --- Traps ---
