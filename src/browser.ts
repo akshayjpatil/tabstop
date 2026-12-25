@@ -804,9 +804,18 @@ const INLINE_URL = "http://tabstop.invalid/";
 
 const GUARD_ARGS = ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--dns-prefetch-disable", "--disable-quic"];
 
+/** What a caller that knows the framework of a page adds to loading it. */
+export interface PageHooks {
+  /** A script that runs before the page's own. */
+  init?: string;
+  /** Resolves once the page has rendered what is to be checked; throws if it never will. */
+  ready?(page: Page): Promise<void>;
+}
+
 /** Loads the page. In guarded mode, assertAllowed throws once the main frame has been refused by the network guard,
  *  which can also happen after load, when a script or meta refresh sends the page to a private address. */
-async function openPage(context: BrowserContext, url: string, guarded: boolean, setup: PageSetup, html?: string): Promise<{ page: Page; assertAllowed(): void }> {
+async function openPage(context: BrowserContext, url: string, guarded: boolean, setup: PageSetup, html?: string, hooks: PageHooks = {}): Promise<{ page: Page; assertAllowed(): void }> {
+  if (hooks.init) await context.addInitScript({ content: hooks.init });
   await context.addInitScript({ content: `(${installPageHelpers})(${explainedByContext}, ${VAGUE_LINK}, ${readComponent});` });
   // The proxy enforces the address policy; this only stops schemes that would not go through it, such as file:.
   // Handlers must not throw or reject: outside a request's own promise that would take down a hosting server.
@@ -838,18 +847,20 @@ async function openPage(context: BrowserContext, url: string, guarded: boolean, 
   // Slow third parties or long polling must not fail the audit: wait a little, then use what has rendered.
   await page.waitForLoadState("load", { timeout: LOAD_TIMEOUT }).catch(() => {});
   await page.waitForLoadState("networkidle", { timeout: IDLE_TIMEOUT }).catch(() => {});
-  await prepare(page, setup);
+  await prepare(page, setup, hooks.ready);
   assertAllowed();
   return { page, assertAllowed };
 }
 
 /** Brings the page into the state the caller asked for. A step that cannot be done is an error: carrying on would audit another state. */
-async function prepare(page: Page, { waitFor, click = [] }: PageSetup) {
+async function prepare(page: Page, { waitFor, click = [] }: PageSetup, ready?: PageHooks["ready"]) {
   const reason = (e: unknown, selector: string) => {
     const text = String((e as Error)?.message ?? e), many = /resolved to (\d+) elements/.exec(text);
     return many ? `${many[1]} elements match; use a selector that matches one.` : /Timeout/.test(text) ? `no matching element was ${selector === waitFor ? "visible" : "visible and clickable"} within ${SETUP_TIMEOUT / 1000} seconds.`
       : text.split("\n")[0].replace(/^[\w.]+: /, "");
   };
+  // Before the controls present are noted, or all of them would count as having come later.
+  await ready?.(page);
   if (waitFor) await page.locator(waitFor).first().waitFor({ state: "visible", timeout: SETUP_TIMEOUT })
     .catch(e => { throw new Error(`Could not wait for "${waitFor}": ${reason(e, waitFor)}`); });
   await Promise.all(page.frames().map(f => call(f, "notePresent").catch(() => {})));
@@ -1356,14 +1367,14 @@ async function checkMouseOnly(walk: KeyboardWalk, tracer: ComponentTracer, frame
 /** What there is to report so far. Set once the page's content has been audited, for a run that is cut short after that. */
 interface Progress { report?: () => AuditReport }
 
-async function auditPage(context: BrowserContext, url: string, guarded: boolean, runTimeoutMs: number, progress: Progress, setup: PageSetup, html?: string): Promise<AuditReport> {
-  const started = Date.now(), component = html !== undefined && !isWholePage(html);
+async function auditPage(context: BrowserContext, url: string, guarded: boolean, runTimeoutMs: number, progress: Progress, setup: PageSetup, html?: string, asComponent = false, hooks?: PageHooks): Promise<AuditReport> {
+  const started = Date.now(), component = asComponent || (html !== undefined && !isWholePage(html));
   // A component gets a doctype, or its styles would follow the rules for pages of the 1990s.
-  const { page, assertAllowed } = await openPage(context, url, guarded, setup, component ? `<!doctype html>${html}` : html);
+  const { page, assertAllowed } = await openPage(context, url, guarded, setup, component && html !== undefined ? `<!doctype html>${html}` : html, hooks);
   const main = page.mainFrame(), frames = await sameOriginFrames(page);
   const notes: string[] = [];
   if (html !== undefined) notes.push("The HTML was loaded on its own, so stylesheets, scripts and images with relative addresses were missing.");
-  if (component) notes.push(COMPONENT_NOTE);
+  if (component) notes.push(html === undefined ? "Audited as a component: page title, language, <h1> and <main> were not checked." : COMPONENT_NOTE);
   const cdp = await context.newCDPSession(page);
   const tracer = new ComponentTracer();
   const { issues, structure } = await auditContent(page, cdp, frames, url, assertAllowed, notes, component, tracer);
@@ -1424,25 +1435,56 @@ export async function auditHtmlBrowser(html: string, opts: AuditOptions = {}, ta
   return { ...await auditInBrowser(INLINE_URL, opts, {}, html), target };
 }
 
-async function auditInBrowser(url: string, opts: AuditOptions, { runTimeoutMs = RUN_TIMEOUT }: { runTimeoutMs?: number }, html?: string): Promise<AuditReport> {
-  const guarded = opts.allowPrivateNetwork === false;
+async function auditInBrowser(url: string, opts: AuditOptions, limits: { runTimeoutMs?: number }, html?: string): Promise<AuditReport> {
+  checkScheme(url, opts.allowPrivateNetwork === false);
+  const session = await openBrowser(opts.allowPrivateNetwork === false);
+  try { return await session.audit(url, opts, limits, html); }
+  finally { await session.close(); }
+}
+
+function checkScheme(url: string, guarded: boolean) {
   if (!(guarded ? /^https?:\/\//i : /^(https?|file):\/\//i).test(url)) throw new Error(`Only http(s) URLs${guarded ? "" : " and file: URLs"} can be audited: ${url}`);
+}
+
+/** One browser for any number of audits, each in a context of its own. */
+export interface BrowserSession {
+  audit(url: string, opts?: AuditOptions, limits?: { runTimeoutMs?: number } & PageHooks, html?: string): Promise<AuditReport>;
+  close(): Promise<void>;
+}
+
+export async function openBrowser(guarded: boolean): Promise<BrowserSession> {
   const playwright = await import("playwright-core").catch(() => null);
   if (!playwright) throw unavailable("playwright-core is not installed. Run `npm install playwright-core` to enable the browser audit.");
 
   // If the guard cannot start this throws, and no browser is ever launched without it.
   const guard = guarded ? await startGuardProxy() : null;
-  let browser: Browser | undefined;
-  try {
-    browser = await launchBrowser(playwright.chromium, guard ? { proxy: { server: guard.url, bypass: "<-loopback>" }, args: GUARD_ARGS } : {});
-    const context = await browser.newContext({ viewport: opts.viewport ?? VIEWPORT, acceptDownloads: false, ...(guard ? { serviceWorkers: "block" as const } : {}) });
-    const progress: Progress = {};
-    const setup: PageSetup = { ...(opts.viewport ? { viewport: opts.viewport } : {}), ...(opts.waitFor ? { waitFor: opts.waitFor } : {}), ...(opts.click?.length ? { click: opts.click } : {}) };
-    const what = `Browser audit of ${url}`;
-    return await withTimeout(auditPage(context, url, guarded, runTimeoutMs, progress, setup, html), runTimeoutMs, what)
-      .catch(e => { if (e instanceof TimedOut && e.what === what && progress.report) return progress.report(); throw e; });
-  } finally {
-    if (browser) await withTimeout(browser.close(), 10_000, "Closing the browser").catch(() => {});
-    await guard?.close().catch(() => {});
-  }
+  const launch = () => launchBrowser(playwright.chromium, guard ? { proxy: { server: guard.url, bypass: "<-loopback>" }, args: GUARD_ARGS } : {});
+  const shut = async (browser: Browser) => { await withTimeout(browser.close(), 10_000, "Closing the browser").catch(() => {}); };
+  let starting: Promise<Browser>;
+  try { starting = Promise.resolve(await launch()); }
+  catch (e) { await guard?.close().catch(() => {}); throw e; }
+  return {
+    async audit(url, opts = {}, { runTimeoutMs = RUN_TIMEOUT, ...hooks } = {}, html) {
+      // The guard is part of the browser, so it cannot be turned on or off for one audit.
+      checkScheme(url, guarded);
+      let browser = await starting;
+      // A page that crashed the browser must not take the audits after it along.
+      if (!browser.isConnected()) browser = await (starting = launch());
+      const context = await browser.newContext({ viewport: opts.viewport ?? VIEWPORT, acceptDownloads: false, ...(guard ? { serviceWorkers: "block" as const } : {}) });
+      try {
+        const progress: Progress = {};
+        const setup: PageSetup = { ...(opts.viewport ? { viewport: opts.viewport } : {}), ...(opts.waitFor ? { waitFor: opts.waitFor } : {}), ...(opts.click?.length ? { click: opts.click } : {}) };
+        const what = `Browser audit of ${url}`;
+        return await withTimeout(auditPage(context, url, guarded, runTimeoutMs, progress, setup, html, opts.component, hooks), runTimeoutMs, what)
+          .catch(e => { if (e instanceof TimedOut && e.what === what && progress.report) return progress.report(); throw e; });
+      } finally {
+        // A context that will not close is stuck in its page; only closing the browser ends that.
+        await withTimeout(context.close(), 10_000, "Closing the page").catch(() => shut(browser));
+      }
+    },
+    async close() {
+      await starting.then(shut, () => {});
+      await guard?.close().catch(() => {});
+    },
+  };
 }
