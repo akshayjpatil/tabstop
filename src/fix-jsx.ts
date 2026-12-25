@@ -410,17 +410,14 @@ function textOf(label: Node): Text {
 /** <label>s that point at a control, by the id they name. */
 function labelIndex(labels: Label[], source: string) {
   const byId = new Map<string, Text>();
-  /** A <label> whose target cannot be read may point at any id. */
-  let unreadable = false;
   const text = new Map<Label, Text>();
   for (const label of labels) {
     text.set(label, textOf(label.el.node));
     const htmlFor = read(label.el, "htmlfor");
-    if (htmlFor.kind === "spread" || htmlFor.kind === "expression") unreadable = true;
     const key = keyOf(htmlFor, source);
     if (key && byId.get(key) !== "yes") byId.set(key, text.get(label)!);
   }
-  return { byId, unreadable, text };
+  return { byId, text };
 }
 
 /** Whether a <label> names a control: "maybe" (with why) if this file cannot tell. */
@@ -440,7 +437,8 @@ function labelStatus(el: Element, labels: ReturnType<typeof labelIndex>, compone
   if (pointed === "yes") return { text: "yes" };
   if (pointed === "maybe" || (key && componentLabels.has(key))) return unsure("a label pointing at its id may supply one");
   if (around && read(around.el, "htmlfor").kind === "spread") return unsure("the <label> around it may supply one");
-  if (id.kind === "expression" || (id.kind === "literal" && labels.unreadable)) return unsure("a <label> may point at its id");
+  // An aria-label would replace the name that a <label> gives it, and that <label> can be in another file.
+  if (id.kind !== "absent") return unsure("a <label> may point at its id, perhaps from another file");
   if (el.wrapper) return unsure(`<${el.wrapper}> around it may supply a label`);
   if (!el.nested) return unsure("whatever renders this component may wrap it in a <label>");
   return { text: "no" };

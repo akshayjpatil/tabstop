@@ -109,7 +109,6 @@ test("a control is named from its literal placeholder", () => {
   edits(`<select placeholder={\`Pick\`} />`, `<select placeholder={\`Pick\`} aria-label={\`Pick\`} />`);
   edits(`<input placeholder='Say "hi" &amp; go' />`, `<input placeholder='Say "hi" &amp; go' aria-label='Say "hi" &amp; go' />`);
   edits(`<input aria-label="" placeholder="p" />`, `<input aria-label="p" placeholder="p" />`);
-  edits(`<input id="q" placeholder="p" />`, `<input id="q" placeholder="p" aria-label="p" />`);
   assert.match(fix(inForm(`<input placeholder="e.g. 10" />`)).todos[0], /visible <label>/);
   for (const src of [`<input name="q" />`, `<input placeholder={t("q")} name="q" />`, `<input placeholder="\${x}" name="q" />`])
     asks(src, /name="q" needs a human-written label/);
@@ -135,7 +134,6 @@ test("labels that do not label the control do not count", () => {
   for (const src of [
     `<label><input type="checkbox" /> A <input placeholder="p" /></label>`,
     `<label><input placeholder="p" /></label>`,
-    `<label htmlFor="other">A</label><input id="n" placeholder="p" />`,
     `<label htmlFor="other">A <input placeholder="p" /></label>`,
     `<label>{/* later */}{" "}<input placeholder="p" /></label>`,
   ]) assert.match(fix(inForm(src)).output, /aria-label="p"/, src);
@@ -146,6 +144,7 @@ test("a control this file cannot tell about gets a todo, not an edit", () => {
     [`<input {...register("q")} placeholder="p" />`, /spread/],
     [`<input type={type} placeholder="p" />`, /run time/],
     [`<input id={id} placeholder="p" />`, /point at its id/],
+    [`<label htmlFor="other">A</label><input id="n" placeholder="p" />`, /another file/],
     [`<label htmlFor={other}>A</label><input id="n" placeholder="p" />`, /point at its id/],
     [`<label {...labelProps}>A</label><input id="n" placeholder="p" />`, /point at its id/],
     [`<Label htmlFor="n">A</Label><input id="n" placeholder="p" />`, /pointing at its id/],
