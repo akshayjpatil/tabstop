@@ -151,6 +151,14 @@ test("tool failures are isError with a readable reason", async () => {
   }
 });
 
+test("keyboard_walkthrough names the component of an issue that has one", async () => {
+  const issue = over => ({ rule: "focus-visible", severity: "serious", selector: "#a", message: "M.", fix: "F.", ...over });
+  const { call } = await connect({ run: async () => report({ issues: [issue(), issue({ selector: "#b", component: { name: "CardButton", source: { file: "src/Card.tsx", line: 12 } } })] }) });
+  const t = (await call("keyboard_walkthrough", { html: "<p>" })).content[0].text;
+  assert.match(t, /focus-visible at #a: M\./);
+  assert.match(t, /focus-visible at #b \(component CardButton in src\/Card\.tsx:12\): M\./);
+});
+
 test("keyboard_walkthrough lists keyboard issues and notes", async () => {
   const issue = rule => ({ id: rule, rule, severity: "serious", wcag: "x", message: `msg ${rule}.`, selector: "#s", fix: "do it", source: "tabstop" });
   const rules = ["keyboard-trap", "keyboard-unreachable", "focus-obscured", "focus-visible", "positive-tabindex"];

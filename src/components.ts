@@ -11,23 +11,25 @@ interface RawComponent {
   /** Null when only a shortened name is known, as in a production build. */
   name: string | null;
   path: string[];
-  /** Where the element itself was written, then the component that contains it, and so on outward. */
+  /** Development builds only. Where the element itself was written, then the component that contains it, and so on outward. */
   written: Written[];
 }
 
 /** Runs in the page, sent there as source, so it must stay self-contained. Null for an element React did not render. */
 export function readComponent(el: Element): RawComponent | null {
-  const LEVELS = 5, FRAMES = 6;
-  /** Reads plain data only, so no getter of the page runs. */
+  const LEVELS = 10, FRAMES = 4;
+  /** Reads plain data only, so that no getter of the page runs. */
   const get = (o: any, key: string): any => (o && (typeof o === "object" || typeof o === "function") ? Object.getOwnPropertyDescriptor(o, key)?.value : undefined);
   const str = (v: unknown) => (typeof v === "string" ? v.slice(0, 500) : "");
+  const num = (v: unknown) => (typeof v === "number" ? v : 0);
   type Name = { text: string; chosen: boolean };
   /** Null when `type` is not a component: an HTML element, a fragment, a context. */
   const nameOf = (type: any, depth = 0): Name | null => {
-    const chosen = str(get(type, "displayName"));
-    if (typeof type === "function") return { text: chosen || str(get(type, "name")), chosen: !!chosen };
+    if (typeof type === "function") { const own = str(get(type, "displayName")); return { text: own || str(get(type, "name")), chosen: !!own }; }
     const inner = get(type, "render") ?? get(type, "type"); // forwardRef, memo
     if (!inner || depth > 3) return null;
+    // The one exception: development builds of React keep the displayName of these two behind a getter.
+    const chosen = typeof get(type, "$$typeof") === "symbol" ? str(type.displayName) : "";
     return chosen ? { text: chosen, chosen: true } : nameOf(inner, depth + 1);
   };
   const componentName = (node: any): Name | null => {
@@ -52,7 +54,7 @@ export function readComponent(el: Element): RawComponent | null {
   };
   const writtenAt = (node: any): Written => {
     const source = get(node, "_debugSource"), file = str(get(source, "fileName"));
-    if (file) return { source: { file, line: get(source, "lineNumber"), column: get(source, "columnNumber") } };
+    if (file) return { source: { file, line: num(get(source, "lineNumber")), column: num(get(source, "columnNumber")) } };
     const frames = framesOf(get(node, "_debugStack") ?? get(node, "debugStack"));
     return frames ? { frames } : {};
   };
@@ -133,24 +135,24 @@ type Place = NonNullable<SourceComponent["source"]> | "library" | null;
 
 /** Collects components while a page is audited, then finds their source files in one go. */
 export class ComponentTracer {
-  /** React rendered something, but in a build without component names. */
-  sawShortNames = false;
+  /** An element with a finding was rendered by a build of React without component names. */
+  lacksNames = false;
   private known = new Map<string, SourceComponent | null>();
-  private pending = new Map<SourceComponent, Written[]>();
+  private pending = new Map<SourceComponent, { names: string[]; written: Written[] }>();
 
   /** What readComponent returned, ready to spread into an issue. Elements written in the same place share one object, whose source follows in resolve(). */
-  note(raw: RawComponent | null | undefined): { component?: SourceComponent } {
+  note(raw: RawComponent | null | undefined, hasFinding = true): { component?: SourceComponent } {
     if (!raw || typeof raw !== "object") return {};
     const key = JSON.stringify(raw);
     let component = this.known.get(key);
     if (component === undefined) {
-      const name = clean(raw.name, 80), path = (Array.isArray(raw.path) ? raw.path : []).slice(0, 4).map(p => clean(p, 80)).filter(Boolean);
-      component = name ? { name, ...(path.length ? { path } : {}) } : null;
+      const names = [raw.name, ...(Array.isArray(raw.path) ? raw.path : [])].slice(0, 10).map(n => clean(n, 80));
+      component = names[0] ? named(names) : null;
       this.known.set(key, component);
-      if (component && Array.isArray(raw.written)) this.pending.set(component, raw.written.slice(0, 5));
+      if (component && Array.isArray(raw.written)) this.pending.set(component, { names, written: raw.written.slice(0, 10) });
     }
-    if (!component) { this.sawShortNames = true; return {}; }
-    return { component };
+    this.lacksNames ||= hasFinding && !component;
+    return component ? { component } : {};
   }
 
   /** Adds source locations to the components noted so far. Whatever cannot be found is left out. */
@@ -176,18 +178,25 @@ export class ComponentTracer {
       }
     };
     for (let level = 0; this.pending.size; level++) {
-      await locate([...this.pending.values()].flatMap(written => written[level]?.frames ?? []));
-      for (const [component, written] of this.pending) {
+      await locate([...this.pending.values()].flatMap(({ written }) => written[level]?.frames ?? []));
+      for (const [component, { names, written }] of this.pending) {
         const at = written[level];
         // An element that a library wrote is traced to where the app uses that library. An unknown place ends the search,
         // because the next one outward would pass for the answer.
         const found = at?.source ? given(at.source) : at?.frames ? at.frames.map(f => places.get(f.join()) ?? null).find(p => p !== "library") : at && "library";
         if (found === "library" || (found === undefined && at?.frames?.length)) continue;
+        // What the app wrote there is the library's outermost component, not the inner one that made the element.
+        if (found && level > 1) { delete component.path; Object.assign(component, named(names.slice(level - 1))); }
         if (found) component.source = found;
         this.pending.delete(component);
       }
     }
   }
+}
+
+function named([name, ...outer]: string[]): SourceComponent {
+  const path = outer.filter(Boolean).slice(0, 4);
+  return { name, ...(path.length ? { path } : {}) };
 }
 
 function given({ file, line, column }: NonNullable<Written["source"]>): Place {

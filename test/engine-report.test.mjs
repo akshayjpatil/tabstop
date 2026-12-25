@@ -24,7 +24,7 @@ test("findings are counted by rule, worst first, and repeats are pointed out", a
   const r = await auditHtml('<html lang="en"><title>t</title><main><h1>Hi</h1><h3>Skip</h3><img src="a"><img src="b"><img src="c"></main>');
   assert.deepEqual(r.byRule[0], { rule: "image-alt", severity: "critical", count: 3 });
   assert.equal(r.byRule.reduce((n, g) => n + g.count, 0), r.summary.total);
-  assert.match(toMarkdown(r), /^Repeated: image-alt ×3 \(critical\)\. /m);
+  assert.match(toMarkdown(r), /^Repeated: image-alt ×3 \(critical\)\.( |$)/m);
   const single = await auditHtml('<html lang="en"><title>t</title><main><h1>Hi</h1><img src="a"></main>');
   assert.doesNotMatch(toMarkdown(single), /^Repeated:/m);
 });

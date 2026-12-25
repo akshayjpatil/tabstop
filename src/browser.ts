@@ -587,7 +587,7 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
   function componentsAt(selectors: string[]) {
     const started = performance.now(), seen = new Map<string, ReturnType<typeof componentOf>>();
     const find = (path: string[]) => {
-      let root: (ParentNode & Node) | null = $(document), el: Element | null = null;
+      let root: (ParentNode & Node) | null = document, el: Element | null = null;
       for (const s of path) {
         const found: NodeListOf<Element> | undefined = root ? $(root).querySelectorAll(s) : undefined;
         if (found?.length !== 1) return null;
@@ -1087,7 +1087,7 @@ class KeyboardWalk {
     const identity = await withTimeout(this.accessibleIdentity(focus), CALL_TIMEOUT, "Accessibility tree").catch(() => null);
     const selector = (await this.prefix(focus.frame)) + focus.selector;
     const name = identity?.name || seen.name, role = identity?.role ?? seen.role;
-    const index = this.stops.length + 1, component = this.tracer.note(seen.component), earlier = this.issues.length;
+    const index = this.stops.length + 1, component = this.tracer.note(seen.component, false), earlier = this.issues.length;
     const label = `${selector}${name ? ` "${name}"` : ""}`;
     this.stopsByKey.set(focus.key, focus);
 
@@ -1113,7 +1113,7 @@ class KeyboardWalk {
     if (seen.small) this.addIssue("target-size", "serious", "2.5.8 Target Size (Minimum)",
       `Tab stop ${index} (${label}) is ${seen.small.width}×${seen.small.height}px and too close to another target; WCAG 2.2 asks for 24×24px or equivalent spacing.`, selector,
       "Increase the clickable area to at least 24×24px (44×44px recommended), or add spacing around it.", seen.html);
-    for (const issue of this.issues.slice(earlier)) Object.assign(issue, component);
+    for (const issue of this.issues.slice(earlier)) Object.assign(issue, this.tracer.note(seen.component));
     this.stops.push({ key: focus.key, index, selector, tag: seen.tag, role, name, tabindex: seen.tabindex, focusVisible, ...(seen.hint ? { hint: seen.hint } : {}), ...component });
   }
 
@@ -1373,7 +1373,7 @@ async function auditPage(context: BrowserContext, url: string, guarded: boolean,
   const report = (extra: string[] = []): AuditReport => {
     const all = [...notes];
     const kept = limitPerRule(walk.issues, all);
-    if (tracer.sawShortNames && issues.length + kept.length) all.push("This page uses a production build of React, which shortens or drops component names. Check a development build to see which component and source file each finding is from.");
+    if (tracer.lacksNames) all.push("This page uses a production build of React, which shortens or drops component names. Check a development build to see which component and source file each finding is from.");
     if (walk.unmeasured) all.push(`Focus visibility could not be determined at ${walk.unmeasured} tab stop(s).`);
     return { ...buildReport({ target: url, mode: "browser", issues: [...issues, ...kept],
       tabOrder: walk.stops.map(({ key: _key, ...stop }) => stop), structure, notes: [...all, ...walk.notes, ...extra] }), walkEnd: end, startsMidPage: walk.startsMidPage, mouseOnlyChecked,

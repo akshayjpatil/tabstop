@@ -50,8 +50,8 @@ export function toMarkdown(r: AuditReport): string {
     `mode: ${r.mode} · ${r.timestamp}`, "");
   const repeated = r.byRule.filter(g => g.count > 1);
   const shared = sharedCauses(r);
-  if (repeated.length) lines.push(`Repeated: ${repeated.map(g => `${inline(g.rule)} ×${g.count} (${g.severity})`).join(", ")}. ` +
-    (shared.length ? "" : "Repeats of one rule often share a cause, such as one component."), "");
+  if (repeated.length) lines.push(`Repeated: ${repeated.map(g => `${inline(g.rule)} ×${g.count} (${g.severity})`).join(", ")}.` +
+    (shared.length ? "" : " Repeats of one rule often share a cause, such as one component."), "");
   lines.push(...shared);
   if (r.setup) lines.push(`Checked ${describeSetup(r.setup)}.`, "");
   if (r.notes.length) lines.push("**Limits of this run:**", "", ...r.notes.map(n => `- ${inline(n)}`), "");
