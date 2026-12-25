@@ -31,6 +31,7 @@ test("criteria are scoped by WCAG version and exclusions", () => {
   assert.ok(criterionInScope("4.1.1", ada));
   assert.ok(!criterionInScope("4.1.1", w22));
   assert.ok(!criterionInScope("1.2.4", getStandard("ca-ontario-aoda")));
+  assert.ok(!criterionInScope("3.1.2", getStandard("il-si-5568")));
 });
 
 test("findings are split into relevant and beyond, never dropped", () => {

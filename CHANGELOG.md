@@ -30,7 +30,9 @@
   refuses requests from web pages of other hosts, as the MCP specification requires.
 - `tabstop audit <url>` warns on stderr when no browser starts and it falls back to DOM mode.
   Use `--mode browser` in CI to fail instead.
-- `tabstop standards` and reports say when a mandate's source is not the official publisher.
+- Standards: 12 of the 13 entries now cite the official publisher, and reports say when one does not.
+  Israel no longer counts 1.2.4, 1.2.5 and 3.1.2, which its standard leaves out at AA; Manitoba and
+  Ontario list their earlier dates for public bodies.
 - `tabstop diff` and the Action now also fail on `inoperable` by default. If you set
   `--fail-on` or `fail-on` yourself, add it to your list.
 - `keyboard_walkthrough` uses a real browser for `html` when one is available, as it
