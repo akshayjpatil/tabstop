@@ -2,6 +2,7 @@ import { inflateSync } from "node:zlib";
 import axe from "axe-core";
 import type { Browser, BrowserContext, CDPSession, Frame, LaunchOptions, Page } from "playwright-core";
 import { AXE_OPTIONS, auditHtml, axeToIssues, buildReport, COMPONENT_NOTE, explainedByContext, isPageRule, isWholePage, pageFactIssues, VAGUE_LINK, type PageFacts } from "./engine.js";
+import { ComponentTracer, readComponent } from "./components.js";
 import { startGuardProxy } from "./net.js";
 import type { AuditOptions, AuditReport, Issue, PageSetup, Severity, TabStop, WalkEnd } from "./types.js";
 
@@ -17,6 +18,8 @@ const CALL_TIMEOUT = 5_000;
 const SCAN_TIMEOUT = 20_000;
 const WALK_BUDGET = 40_000;
 const MOUSE_ONLY_RESERVE = 20_000;
+const TRACE_BUDGET = 10_000;
+const MAX_TRACED = 2000;
 /** Below the 130 s the MCP server allows a job, so that starting and closing the browser still fit. */
 const RUN_TIMEOUT = 110_000;
 const MAX_STOPS = 200;
@@ -32,7 +35,7 @@ const PIERCE = " >>> ";
 // must not reference anything outside its own body and its parameters.
 // ---------------------------------------------------------------------------
 
-function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: RegExp) {
+function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: RegExp, componentOf: typeof readComponent) {
   const PIERCE = " >>> ";
   const NATIVE = 'a[href],area[href],button,input:not([type="hidden"]),select,textarea,summary,iframe,audio[controls],video[controls]';
   const TEXT_ENTRY = 'textarea,[contenteditable=""],[contenteditable="true"],[contenteditable="plaintext-only"],input:not([type]),input[type="text"],input[type="search"],input[type="email"],input[type="url"],input[type="tel"],input[type="password"],input[type="number"]';
@@ -284,7 +287,7 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
         !(r.left <= 0 && r.top <= 0 && r.right >= innerWidth && r.bottom >= innerHeight),
       // WCAG's Understanding document accepts the text caret as a focus indicator.
       caret: $(el).matches(TEXT_ENTRY) && !$(el as HTMLInputElement).readOnly && isVisible(el) && !/^(transparent|rgba\(.*, 0\))$/.test(cs.caretColor),
-      box: indicatorBox(el), obscuredBy: obscuredBy(el), small: undersized(el), behindModal: isBehindModal(el), inoperable,
+      component: componentOf(el), box: indicatorBox(el), obscuredBy: obscuredBy(el), small: undersized(el), behindModal: isBehindModal(el), inoperable,
     };
   }
 
@@ -559,7 +562,7 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
     const reported = loud.filter(c => !wrappers.has(c.el)).sort((a, b) => Number(b.strong) - Number(a.strong));
     return { finished, total: reported.length, quiet: { total: quiet.length, examples: quiet.slice(0, 3).map(selector) },
       missed: reported.slice(0, MAX_REPORTED).map(({ el, kind, strong }) => ({ kind, strong, selector: selector(el), html: startTag(el),
-        tag: $(el).localName, role: $(el).getAttribute("role"), name: simpleName(el) })) };
+        tag: $(el).localName, role: $(el).getAttribute("role"), name: simpleName(el), component: componentOf(el) })) };
   }
   /** Controls Tab should reach but has not, used to tell a full wrap-around from a cycle in part of the page. */
   function unvisitedCount(): number {
@@ -579,6 +582,25 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
     });
     axeTargets = new Set(found.filter((e): e is Element => !!e));
     return found.map(el => !!el && isDefaultControl(el));
+  }
+  /** The components of elements named by selectors that may cross shadow roots and same-origin iframes. */
+  function componentsAt(selectors: string[]) {
+    const started = performance.now(), seen = new Map<string, ReturnType<typeof componentOf>>();
+    const find = (path: string[]) => {
+      let root: (ParentNode & Node) | null = $(document), el: Element | null = null;
+      for (const s of path) {
+        const found: NodeListOf<Element> | undefined = root ? $(root).querySelectorAll(s) : undefined;
+        if (found?.length !== 1) return null;
+        el = found[0];
+        root = $(el).shadowRoot ?? ($(el).localName === "iframe" ? (el as HTMLIFrameElement).contentDocument : null);
+      }
+      return el && componentOf(el);
+    };
+    for (const s of selectors) {
+      if (performance.now() - started > SCAN_BUDGET) break;
+      if (!seen.has(s)) try { seen.set(s, find(s.split(PIERCE))); } catch { seen.set(s, null); }
+    }
+    return selectors.map(s => seen.get(s) ?? null);
   }
   /** Focus already placed inside the page (autofocus, #fragment) means the walk starts part-way through. */
   const startsMidPage = () => !!activeElement() || !!$(document).querySelector(":target");
@@ -645,7 +667,7 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
   const isConnected = (id: number) => !!byId.get(id)?.isConnected;
 
   const helpers = { isConnected, activeElement, activeAcrossFrames, focusInfo, settle, visit, mutedBlur, mutedFocus, naturalBlur, naturalFocus,
-    noteListener, collectCandidates, unreachable, unvisitedCount, setAxeTargets, startsMidPage, clickMovedFocus, describeFrame, sameOriginAsTop,
+    noteListener, collectCandidates, unreachable, unvisitedCount, setAxeTargets, componentsAt, startsMidPage, clickMovedFocus, describeFrame, sameOriginAsTop,
     noteModals, windowOf, structure, withoutFieldValues, notePresent, isTransient, isShown, neighbours, focusNeighbour, noteKeyListener, keyListenersKnown, windows };
   if (!(window as any).__tabstop) Object.defineProperty(window, "__tabstop", { value: helpers, enumerable: false });
   return helpers;
@@ -670,7 +692,7 @@ function withTimeout<T>(work: Promise<T>, ms: number, what: string): Promise<T> 
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
 
-const SCANS = new Set<keyof Helpers>(["structure", "collectCandidates", "unreachable", "noteModals", "unvisitedCount", "notePresent"]);
+const SCANS = new Set<keyof Helpers>(["structure", "collectCandidates", "unreachable", "noteModals", "unvisitedCount", "notePresent", "componentsAt"]);
 
 /** Calls one in-page helper by name. */
 function call<K extends keyof Helpers>(frame: Frame, name: K, ...args: Parameters<Helpers[K]>): Promise<Awaited<ReturnType<Helpers[K]>>> {
@@ -785,7 +807,7 @@ const GUARD_ARGS = ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
 /** Loads the page. In guarded mode, assertAllowed throws once the main frame has been refused by the network guard,
  *  which can also happen after load, when a script or meta refresh sends the page to a private address. */
 async function openPage(context: BrowserContext, url: string, guarded: boolean, setup: PageSetup, html?: string): Promise<{ page: Page; assertAllowed(): void }> {
-  await context.addInitScript({ content: `(${installPageHelpers})(${explainedByContext}, ${VAGUE_LINK});` });
+  await context.addInitScript({ content: `(${installPageHelpers})(${explainedByContext}, ${VAGUE_LINK}, ${readComponent});` });
   // The proxy enforces the address policy; this only stops schemes that would not go through it, such as file:.
   // Handlers must not throw or reject: outside a request's own promise that would take down a hosting server.
   if (guarded) await context.route("**/*", route =>
@@ -883,7 +905,7 @@ class KeyboardWalk {
   /** Tiles of the viewport seen moving while focus stayed put. */
   private restless = new Set<number>();
 
-  constructor(private page: Page, private cdp: CDPSession, private viewport: { width: number; height: number }) {}
+  constructor(private page: Page, private cdp: CDPSession, private viewport: { width: number; height: number }, private tracer: ComponentTracer) {}
 
   addIssue(rule: string, severity: Severity, wcag: string, message: string, selector: string, fix: string, html?: string, name?: string) {
     this.issues.push({ id: `kb-${++this.count}`, rule, severity, wcag, message, selector, fix, source: "tabstop", ...(html ? { html } : {}), ...(name ? { name } : {}) });
@@ -1065,7 +1087,7 @@ class KeyboardWalk {
     const identity = await withTimeout(this.accessibleIdentity(focus), CALL_TIMEOUT, "Accessibility tree").catch(() => null);
     const selector = (await this.prefix(focus.frame)) + focus.selector;
     const name = identity?.name || seen.name, role = identity?.role ?? seen.role;
-    const index = this.stops.length + 1;
+    const index = this.stops.length + 1, component = this.tracer.note(seen.component), earlier = this.issues.length;
     const label = `${selector}${name ? ` "${name}"` : ""}`;
     this.stopsByKey.set(focus.key, focus);
 
@@ -1091,7 +1113,8 @@ class KeyboardWalk {
     if (seen.small) this.addIssue("target-size", "serious", "2.5.8 Target Size (Minimum)",
       `Tab stop ${index} (${label}) is ${seen.small.width}×${seen.small.height}px and too close to another target; WCAG 2.2 asks for 24×24px or equivalent spacing.`, selector,
       "Increase the clickable area to at least 24×24px (44×44px recommended), or add spacing around it.", seen.html);
-    this.stops.push({ key: focus.key, index, selector, tag: seen.tag, role, name, tabindex: seen.tabindex, focusVisible, ...(seen.hint ? { hint: seen.hint } : {}) });
+    for (const issue of this.issues.slice(earlier)) Object.assign(issue, component);
+    this.stops.push({ key: focus.key, index, selector, tag: seen.tag, role, name, tabindex: seen.tabindex, focusVisible, ...(seen.hint ? { hint: seen.hint } : {}), ...component });
   }
 
   // --- Traps ---
@@ -1123,7 +1146,7 @@ class KeyboardWalk {
       backwards ? `Tab cannot move past this point: focus keeps ${where}, and only Shift+Tab leaves. Escape did not release it.`
         : `Keyboard trap: focus keeps ${where}. Tab, Shift+Tab and Escape did not move it out.`, last.selector,
       "Let Tab and Shift+Tab move focus out: do not call preventDefault() or refocus on Tab/blur outside a modal dialog. If this is a modal, use <dialog>.showModal() or role=\"dialog\" with aria-modal=\"true\" and close it on Escape.");
-    this.issues[this.issues.length - 1].cycle = cycle.map(s => s.selector);
+    Object.assign(this.issues[this.issues.length - 1], { cycle: cycle.map(s => s.selector) }, last.component ? { component: last.component } : {});
     this.notes.push(`The keyboard walk ended at a focus trap after ${this.stops.length} stops; controls beyond it were not walked.`);
     return { end: "trap" };
   }
@@ -1242,7 +1265,7 @@ async function noteListeners(cdp: CDPSession): Promise<boolean> {
   return press.length <= MAX_LISTENERS;
 }
 
-function reportUnreachable(walk: KeyboardWalk, prefix: string, m: Missed) {
+function reportUnreachable(walk: KeyboardWalk, tracer: ComponentTracer, prefix: string, m: Missed) {
   const what = `<${m.tag}${m.role ? ` role="${m.role}"` : ""}>${m.name ? ` "${m.name}"` : ""}`;
   const text: Record<Exclude<Missed["kind"], "quiet">, [string, string]> = {
     click: [`${what} responds to mouse clicks, but Tab never reaches it.`,
@@ -1259,6 +1282,7 @@ function reportUnreachable(walk: KeyboardWalk, prefix: string, m: Missed) {
   if (m.kind === "quiet") return;
   const [message, fix] = text[m.kind];
   walk.addIssue("keyboard-unreachable", m.strong ? "critical" : "serious", "2.1.1 Keyboard", message, prefix + m.selector, fix, m.html, m.name);
+  Object.assign(walk.issues[walk.issues.length - 1], tracer.note(m.component));
   if (m.kind === "skipped") walk.issues[walk.issues.length - 1].fullWalkOnly = true;
 }
 
@@ -1275,7 +1299,7 @@ function limitPerRule(issues: Issue[], notes: string[]): Issue[] {
 }
 
 /** axe and structure findings. Everything is read from the live page; a static copy is only a fallback for the part that failed. */
-async function auditContent(page: Page, cdp: CDPSession, frames: Frame[], url: string, assertAllowed: () => void, notes: string[], component: boolean): Promise<{ issues: Issue[]; structure: AuditReport["structure"] }> {
+async function auditContent(page: Page, cdp: CDPSession, frames: Frame[], url: string, assertAllowed: () => void, notes: string[], component: boolean, tracer: ComponentTracer): Promise<{ issues: Issue[]; structure: AuditReport["structure"] }> {
   const facts = await call(page.mainFrame(), "structure").catch(() => null);
   const axeIssues = await runAxe(page, frames).catch(async () => {
     // axe can loop forever, e.g. on a form with a field named "parentNode". Stop it, or the page stays frozen for the walk too.
@@ -1285,7 +1309,13 @@ async function auditContent(page: Page, cdp: CDPSession, frames: Frame[], url: s
   const html = facts && axeIssues ? "" : await page.content();
   assertAllowed();
   const relevant = (found: Issue[]) => (component ? found.filter(i => !isPageRule(i)) : found);
-  if (facts && axeIssues) return { issues: relevant([...pageFactIssues(facts, axeIssues), ...axeIssues]), structure: facts };
+  if (facts && axeIssues) {
+    const issues = relevant([...pageFactIssues(facts, axeIssues), ...axeIssues]);
+    // Asked now, while the page still looks as it did when these were found.
+    const components = await call(page.mainFrame(), "componentsAt", issues.slice(0, MAX_TRACED).map(i => i.selector)).catch(() => []);
+    if (issues.length > MAX_TRACED && components.some(c => c)) notes.push(`Components were looked up for the first ${MAX_TRACED} findings on the page's content only.`);
+    return { issues: issues.map((issue, i) => ({ ...issue, ...tracer.note(components[i]) })), structure: facts };
+  }
 
   const copy = await auditHtml(html, url, page.url());
   if (!axeIssues) notes.push("axe-core could not run in the live page, so its checks ran on a static copy of the rendered HTML, without external stylesheets or shadow DOM: color contrast was not measured, and hidden content may be reported.");
@@ -1301,7 +1331,7 @@ async function auditContent(page: Page, cdp: CDPSession, frames: Frame[], url: s
 
 /** Reports what a mouse can use and Tab cannot. Whatever keeps this from being complete is said in the notes, never passed over. */
 /** False when a frame could not be checked, or only part of it was. */
-async function checkMouseOnly(walk: KeyboardWalk, frames: Frame[], complete: boolean, notes: string[]): Promise<boolean> {
+async function checkMouseOnly(walk: KeyboardWalk, tracer: ComponentTracer, frames: Frame[], complete: boolean, notes: string[]): Promise<boolean> {
   let checked = true;
   const quiet: string[] = []; let quietTotal = 0;
   for (const frame of frames) {
@@ -1309,7 +1339,7 @@ async function checkMouseOnly(walk: KeyboardWalk, frames: Frame[], complete: boo
     try {
       const prefix = await walk.prefix(frame);
       const found = await call(frame, "unreachable", { complete });
-      found.missed.forEach(m => reportUnreachable(walk, prefix, m));
+      found.missed.forEach(m => reportUnreachable(walk, tracer, prefix, m));
       if (found.total > found.missed.length) notes.push(`${found.total} controls that a mouse can use but Tab never reaches were found; the first ${found.missed.length} are listed.`);
       checked &&= found.finished;
       if (!found.finished) notes.push("The page is too large to compare every clickable element with the keyboard walk, so some mouse-only controls may be missing from this report.");
@@ -1335,13 +1365,15 @@ async function auditPage(context: BrowserContext, url: string, guarded: boolean,
   if (html !== undefined) notes.push("The HTML was loaded on its own, so stylesheets, scripts and images with relative addresses were missing.");
   if (component) notes.push(COMPONENT_NOTE);
   const cdp = await context.newCDPSession(page);
-  const { issues, structure } = await auditContent(page, cdp, frames, url, assertAllowed, notes, component);
+  const tracer = new ComponentTracer();
+  const { issues, structure } = await auditContent(page, cdp, frames, url, assertAllowed, notes, component, tracer);
 
-  const walk = new KeyboardWalk(page, cdp, page.viewportSize() ?? VIEWPORT);
+  const walk = new KeyboardWalk(page, cdp, page.viewportSize() ?? VIEWPORT, tracer);
   let end: WalkEnd = "capped", mouseOnlyChecked = false;
   const report = (extra: string[] = []): AuditReport => {
     const all = [...notes];
     const kept = limitPerRule(walk.issues, all);
+    if (tracer.sawShortNames && issues.length + kept.length) all.push("This page uses a production build of React, which shortens or drops component names. Check a development build to see which component and source file each finding is from.");
     if (walk.unmeasured) all.push(`Focus visibility could not be determined at ${walk.unmeasured} tab stop(s).`);
     return { ...buildReport({ target: url, mode: "browser", issues: [...issues, ...kept],
       tabOrder: walk.stops.map(({ key: _key, ...stop }) => stop), structure, notes: [...all, ...walk.notes, ...extra] }), walkEnd: end, startsMidPage: walk.startsMidPage, mouseOnlyChecked,
@@ -1364,7 +1396,7 @@ async function auditPage(context: BrowserContext, url: string, guarded: boolean,
     end = "lost";
     walk.notes.push(`The keyboard walk stopped after ${walk.stops.length} tab stop(s) because the page navigated or stopped responding. Later controls were not walked, and mouse-only controls were not checked.`);
   }
-  const checked = end !== "lost" && await checkMouseOnly(walk, frames, end === "complete", notes);
+  const checked = end !== "lost" && await checkMouseOnly(walk, tracer, frames, end === "complete", notes);
   mouseOnlyChecked = checked && listened && !scanned.includes(false);
 
   if (walk.behindModal.length) walk.addIssue("modal-focus-escape", "moderate", "2.4.3 Focus Order",
@@ -1375,6 +1407,8 @@ async function auditPage(context: BrowserContext, url: string, guarded: boolean,
     end = "modal";
     notes.push("A modal dialog was open, so only its contents were walked, not the page behind it.");
   }
+  // Last, because it can do without: what has no source location by then still has its component's name.
+  await withTimeout(tracer.resolve(page, cdp), Math.max(0, Math.min(TRACE_BUDGET, started + runTimeoutMs - 5_000 - Date.now())), "Finding source files").catch(() => {});
   const foreign = page.frames().length - frames.length;
   if (foreign > 0) notes.push(`${foreign} cross-origin or script-disabled iframe(s) were tabbed through where possible, but not checked by axe-core or for mouse-only controls.`);
   return report();

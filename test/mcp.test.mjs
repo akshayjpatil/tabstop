@@ -43,8 +43,8 @@ async function startHttp(env = {}) {
     healthy: async () => (await fetch(`http://127.0.0.1:${port}/health`)).ok, stop: () => proc.kill("SIGKILL") };
 }
 
-const report = over => ({ tool: "tabstop", version: "0", target: "t", mode: "dom", timestamp: "", score: 1, summary: { critical: 0, serious: 0, moderate: 0, minor: 0, total: 0 },
-  byRule: [], issues: [], tabOrder: [], structure: { headings: [], landmarks: [] }, notes: [], ...over });
+const report = over => ({ tool: "tabstop", version: "0", target: "t", mode: "dom", timestamp: "", score: 1, summary: { critical: 0, serious: 0, moderate: 0, minor: 0, total: 0, elements: 0, causes: 0 },
+  byRule: [], causes: [], issues: [], tabOrder: [], structure: { headings: [], landmarks: [] }, notes: [], ...over });
 /** In-memory client against buildServer with the audit work stubbed out. */
 async function connect(options) {
   const client = new Client({ name: "test", version: "0" });
