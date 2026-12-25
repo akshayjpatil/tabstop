@@ -11,7 +11,7 @@ import { diffFailures, toDiffMarkdown } from "./diff.js";
 import { VERSION } from "./engine.js";
 import { BusyError, runInProcess, isolatedRunner, type RunJob } from "./jobs.js";
 import { clientAddress, countAudits, Limits } from "./limits.js";
-import { describeSetup, toMarkdown } from "./report.js";
+import { describeComponent, describeSetup, toMarkdown } from "./report.js";
 import { STANDARDS, standardsToMarkdown, withStandard } from "./standards.js";
 import { pageSetup, parseViewport } from "./setup.js";
 import type { AuditReport, PageSetup } from "./types.js";
@@ -105,7 +105,7 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess }: 
       const opts = { mode, allowPrivateNetwork, ...toSetup(setup) };
       const r = url !== undefined ? await run("auditUrl", [url, opts], signal) : await run("auditSource", [html!, opts], signal);
       const stops = r.tabOrder.map(t => `${t.index}. ${t.selector}${t.name ? ` "${t.name}"` : " (no accessible name!)"}${t.tabindex !== null && t.tabindex > 0 ? ` tabindex=${t.tabindex} (positive — breaks order)` : ""}${t.focusVisible === false ? " — NO VISIBLE FOCUS" : ""}`);
-      const issues = r.issues.filter(i => KEYBOARD_RULES.has(i.rule)).map(i => `- [${i.severity}] ${i.rule} at ${i.selector}: ${i.message} Fix: ${i.fix}`);
+      const issues = r.issues.filter(i => KEYBOARD_RULES.has(i.rule)).map(i => `- [${i.severity}] ${i.rule} at ${i.selector}${i.component ? ` (component ${describeComponent(i.component, s => s)})` : ""}: ${i.message} Fix: ${i.fix}`);
       return [
         `Tab order for ${r.target} (${r.mode} mode), ${r.tabOrder.length} stops:`,
         ...(r.setup ? [`Checked ${describeSetup(r.setup)}.`] : []),

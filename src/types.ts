@@ -1,4 +1,12 @@
 export type Severity = "critical" | "serious" | "moderate" | "minor";
+/** The React component that rendered an element. Browser mode only. */
+export interface SourceComponent {
+  name: string;
+  /** The components around it, nearest first: who used it, who used that, and so on. */
+  path?: string[];
+  /** Development builds only: where the element was written, or where the app uses the library component that wrote it. */
+  source?: { file: string; line: number; column?: number };
+}
 export interface Issue {
   id: string; rule: string; severity: Severity; wcag: string;
   message: string; selector: string; html?: string; fix: string; source: "axe" | "tabstop";
@@ -12,6 +20,17 @@ export interface Issue {
   verified?: boolean;
   /** Set when a standard was chosen and this finding is on a criterion it does not reference. */
   outsideStandard?: boolean;
+  component?: SourceComponent;
+}
+/** Findings of one rule that probably come from the same code, so that one fix may settle them all. */
+export interface Cause {
+  rule: string; severity: Severity; count: number;
+  /** Set when the elements come from the same component. Otherwise they have the same kind of markup. */
+  component?: SourceComponent;
+  /** A few of the elements. */
+  selectors: string[];
+  /** Set when the findings were labelled with the page or story they are from. */
+  origins?: string[];
 }
 export interface TabStop {
   index: number; selector: string; tag: string; role: string | null;
@@ -20,15 +39,18 @@ export interface TabStop {
   hint?: string;
   /** Only when keys were pressed, and only custom controls: whether Enter or Space did what a click does. */
   keys?: "work" | "fail" | "unknown";
+  component?: SourceComponent;
 }
 /** How a browser keyboard walk ended: the whole page, held by a modal or a trap, or given up. */
 export type WalkEnd = "complete" | "modal" | "trap" | "capped" | "stopped" | "lost";
 export interface AuditReport {
   tool: "tabstop"; version: string; target: string; mode: "browser" | "dom";
   timestamp: string; score: number;
-  summary: Record<Severity, number> & { total: number };
+  summary: Record<Severity, number> & { total: number; /** How many different elements have a finding. */ elements: number; /** Length of `causes`. */ causes: number };
   /** Findings in `issues` counted by rule, worst first. Keyboard rules list at most 50; `notes` then gives the total. Many of one rule often share a cause, such as one component. */
   byRule: { rule: string; severity: Severity; count: number }[];
+  /** The same findings grouped by their likely shared cause, worst first. A finding with a cause of its own is a group of one. */
+  causes: Cause[];
   issues: Issue[]; tabOrder: TabStop[];
   structure: { headings: { level: number; text: string }[]; landmarks: string[] };
   /** Honest limits of this run: what was not measured, or why browser mode was not used. */

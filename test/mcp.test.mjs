@@ -43,8 +43,8 @@ async function startHttp(env = {}) {
     healthy: async () => (await fetch(`http://127.0.0.1:${port}/health`)).ok, stop: () => proc.kill("SIGKILL") };
 }
 
-const report = over => ({ tool: "tabstop", version: "0", target: "t", mode: "dom", timestamp: "", score: 1, summary: { critical: 0, serious: 0, moderate: 0, minor: 0, total: 0 },
-  byRule: [], issues: [], tabOrder: [], structure: { headings: [], landmarks: [] }, notes: [], ...over });
+const report = over => ({ tool: "tabstop", version: "0", target: "t", mode: "dom", timestamp: "", score: 1, summary: { critical: 0, serious: 0, moderate: 0, minor: 0, total: 0, elements: 0, causes: 0 },
+  byRule: [], causes: [], issues: [], tabOrder: [], structure: { headings: [], landmarks: [] }, notes: [], ...over });
 /** In-memory client against buildServer with the audit work stubbed out. */
 async function connect(options) {
   const client = new Client({ name: "test", version: "0" });
@@ -149,6 +149,14 @@ test("tool failures are isError with a readable reason", async () => {
     const r = await call("keyboard_walkthrough", args);
     assert.equal(r.isError, true); assert.match(r.content[0].text, /exactly one/);
   }
+});
+
+test("keyboard_walkthrough names the component of an issue that has one", async () => {
+  const issue = over => ({ rule: "focus-visible", severity: "serious", selector: "#a", message: "M.", fix: "F.", ...over });
+  const { call } = await connect({ run: async () => report({ issues: [issue(), issue({ selector: "#b", component: { name: "CardButton", source: { file: "src/Card.tsx", line: 12 } } })] }) });
+  const t = (await call("keyboard_walkthrough", { html: "<p>" })).content[0].text;
+  assert.match(t, /focus-visible at #a: M\./);
+  assert.match(t, /focus-visible at #b \(component CardButton in src\/Card\.tsx:12\): M\./);
 });
 
 test("keyboard_walkthrough lists keyboard issues and notes", async () => {

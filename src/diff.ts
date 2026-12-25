@@ -1,7 +1,7 @@
 /** Compares the keyboard walk of two versions of a page: what a keyboard user lost, gained or
  *  can no longer see. Everything here is derived from two browser-mode audit reports. */
 import { VERSION } from "./engine.js";
-import { code, describeSetup, inline, tableCode } from "./report.js";
+import { code, describeComponent, describeSetup, inline, tableCode } from "./report.js";
 import type { AuditReport, Issue, PageSetup, TabStop, WalkEnd } from "./types.js";
 
 export const FAIL_KINDS = ["lost", "trapped", "focus", "unreachable", "inoperable", "reordered", "incomplete", "added"] as const;
@@ -235,10 +235,10 @@ export function toDiffMarkdown(diff: KeyboardDiff, options: { label?: string; fa
       ...rows.map(r => `| ${r.join(" | ")} |`), "");
   };
   const list = (title: string, issues: Issue[]) => {
-    if (issues.length) lines.push(`### ${title} (${issues.length})`, "", ...issues.map(i => `- ${inline(i.message)} ${code(i.selector)}`), "");
+    if (issues.length) lines.push(`### ${title} (${issues.length})`, "", ...issues.map(i => `- ${inline(i.message)} ${code(i.selector)}${i.component ? `, component ${describeComponent(i.component)}` : ""}`), "");
   };
   const stops = (title: string, position: string, items: TabStop[]) => table(title, [position, "Control", "Name", "Element"],
-    items.map(s => [String(s.index), inline(s.role || s.tag), inline(s.name) || "—", tableCode(s.selector)]));
+    items.map(s => [String(s.index), inline(s.role || s.tag), inline(s.name) || "—", tableCode(s.selector) + (s.component ? `, component ${describeComponent(s.component, tableCode)}` : "")]));
 
   list("Keyboard traps", diff.trapped);
   stops("Lost: Tab no longer reaches these", "Was stop", diff.lost);
