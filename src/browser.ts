@@ -1,9 +1,10 @@
 import { inflateSync } from "node:zlib";
 import axe from "axe-core";
-import type { Browser, BrowserContext, CDPSession, Frame, LaunchOptions, Page } from "playwright-core";
+import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, Frame, LaunchOptions, Page } from "playwright-core";
 import { AXE_OPTIONS, auditHtml, axeToIssues, buildReport, COMPONENT_NOTE, explainedByContext, isPageRule, isWholePage, pageFactIssues, VAGUE_LINK, type PageFacts } from "./engine.js";
 import { ComponentTracer, readComponent } from "./components.js";
-import { startGuardProxy } from "./net.js";
+import { startGate, startGuardProxy } from "./net.js";
+import { pressKeys, type Pressed, type PressTarget } from "./press-keys.js";
 import { deviceName, pageSetup } from "./setup.js";
 import type { AuditOptions, AuditReport, Issue, PageSetup, Severity, TabStop, WalkEnd } from "./types.js";
 
@@ -276,7 +277,7 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
   function visit() {
     const el = activeElement()!;
     // Asked first: the page may have reacted to focus by the time the rest is read.
-    const inoperable = isInoperable(el);
+    const inoperable = isInoperable(el), custom = isCustomControl(el);
     visited.add(el);
     const cs = getComputedStyle(el);
     const r = $(el).getBoundingClientRect();
@@ -288,7 +289,7 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
         !(r.left <= 0 && r.top <= 0 && r.right >= innerWidth && r.bottom >= innerHeight),
       // WCAG's Understanding document accepts the text caret as a focus indicator.
       caret: $(el).matches(TEXT_ENTRY) && !$(el as HTMLInputElement).readOnly && isVisible(el) && !/^(transparent|rgba\(.*, 0\))$/.test(cs.caretColor),
-      component: componentOf(el), box: indicatorBox(el), obscuredBy: obscuredBy(el), small: undersized(el), behindModal: isBehindModal(el), inoperable,
+      component: componentOf(el), box: indicatorBox(el), obscuredBy: obscuredBy(el), small: undersized(el), behindModal: isBehindModal(el), inoperable, custom,
     };
   }
 
@@ -465,12 +466,15 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
   /** Tab reaches it and a click works, but nothing on the way from it to the window listens for a key. Browsers turn Enter
    *  and Space into a click on native controls only. A listener anywhere on that path may well do the job, so then this says no. */
   function isInoperable(el: Element): boolean {
-    if (!keyed || isNative(el) || isOpaque(el) || $(el).matches(TEXT_ENTRY + ',label,[aria-disabled="true"]') || !hasClickHandler(el) || !isVisible(el)) return false;
+    return !!keyed && isCustomControl(el) && !keyed.has(window) && !keyed.has(document) && !closestComposed(el, e => keyed!.has(e) || keyed!.has($(e).getRootNode())) && !hasReactKeyHandler(el);
+  }
+  /** Not native, so that keys work it only if the page sees to that, and a click does something. */
+  function isCustomControl(el: Element): boolean {
+    if (isNative(el) || isOpaque(el) || $(el).matches(TEXT_ENTRY + ',label,[aria-disabled="true"]') || !hasClickHandler(el) || !isVisible(el)) return false;
     const role = $(el).matches(WIDGET + "," + COMPOSITE_ITEM);
     if (!role && !(looksClickable(el, true) && (getComputedStyle(el).cursor === "pointer" || $(el).hasAttribute("onclick")))) return false;
     // Reacting to focus itself is another way to work, and a control inside may offer the same action.
-    if (listeners.get(el)?.has("focus") || [...$(el).querySelectorAll("*")].some(isTabbable)) return false;
-    return !keyed.has(window) && !keyed.has(document) && !closestComposed(el, e => keyed!.has(e) || keyed!.has($(e).getRootNode())) && !hasReactKeyHandler(el);
+    return !listeners.get(el)?.has("focus") && ![...$(el).querySelectorAll("*")].some(isTabbable);
   }
   /** What a mouse user would take for a control: small or pointer-cursored, with something to see. */
   function looksClickable(el: Element, pointer: boolean): boolean {
@@ -669,7 +673,7 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
   const visualView = () => { const v = window.visualViewport!; return { x: v.offsetLeft, y: v.offsetTop, scale: v.scale }; };
   const isConnected = (id: number) => !!byId.get(id)?.isConnected;
 
-  const helpers = { isConnected, visualView, activeElement, activeAcrossFrames, focusInfo, settle, visit, mutedBlur, mutedFocus, naturalBlur, naturalFocus,
+  const helpers = { isConnected, visualView, deepElements, selector, simpleName, activeElement, activeAcrossFrames, focusInfo, settle, visit, mutedBlur, mutedFocus, naturalBlur, naturalFocus,
     noteListener, collectCandidates, unreachable, unvisitedCount, setAxeTargets, componentsAt, startsMidPage, clickMovedFocus, describeFrame, sameOriginAsTop,
     noteModals, windowOf, structure, withoutFieldValues, notePresent, isTransient, isShown, neighbours, focusNeighbour, noteKeyListener, keyListenersKnown, windows };
   if (!(window as any).__tabstop) Object.defineProperty(window, "__tabstop", { value: helpers, enumerable: false });
@@ -824,7 +828,7 @@ async function openPage(context: BrowserContext, url: string, guarded: boolean, 
   // The proxy enforces the address policy; this only stops schemes that would not go through it, such as file:.
   // Handlers must not throw or reject: outside a request's own promise that would take down a hosting server.
   if (guarded) await context.route("**/*", route =>
-    (/^(https?|data|blob|about):/i.test(route.request().url()) ? route.continue() : route.abort("blockedbyclient")).catch(() => {}));
+    (/^(https?|data|blob|about):/i.test(route.request().url()) ? route.fallback() : route.abort("blockedbyclient")).catch(() => {}));
   // Given HTML gets an origin of its own, so it can reach neither local files nor a real site's storage.
   if (html !== undefined) await context.route(`${INLINE_URL}**`, route => (route.request().url() === INLINE_URL && route.request().isNavigationRequest()
     ? route.fulfill({ contentType: "text/html; charset=utf-8", body: html }) : route.fulfill({ status: 404, body: "" })).catch(() => {}));
@@ -910,6 +914,8 @@ class KeyboardWalk {
   notes: string[] = [];
   unmeasured = 0;
   behindModal: string[] = [];
+  /** Controls that only the page's own scripts can make work with keys. */
+  custom: PressTarget[] = [];
   private count = 0;
   private stopsByKey = new Map<string, FocusInfo>();
   private framePrefix = new Map<Frame, string>();
@@ -1137,6 +1143,7 @@ class KeyboardWalk {
       `Tab stop ${index} (${label}) is ${seen.small.width}×${seen.small.height}px and too close to another target; WCAG 2.2 asks for 24×24px or equivalent spacing.`, selector,
       "Increase the clickable area to at least 24×24px (44×44px recommended), or add spacing around it.", seen.html);
     for (const issue of this.issues.slice(earlier)) Object.assign(issue, this.tracer.note(seen.component));
+    if (seen.custom) this.custom.push({ index, selector, tag: seen.tag, role: seen.role, text: seen.name, label, name, html: seen.html, ...component });
     this.stops.push({ key: focus.key, index, selector, tag: seen.tag, role, name, tabindex: seen.tabindex, focusVisible, ...(seen.hint ? { hint: seen.hint } : {}), ...component });
   }
 
@@ -1376,10 +1383,30 @@ async function checkMouseOnly(walk: KeyboardWalk, tracer: ComponentTracer, frame
   return checked;
 }
 
+/** Makes a browser context like the one the page is audited in. */
+type NewContext = (more: BrowserContextOptions) => Promise<BrowserContext>;
+
 /** What there is to report so far. Set once the page's content has been audited, for a run that is cut short after that. */
 interface Progress { report?: () => AuditReport }
 
-async function auditPage(context: BrowserContext, url: string, guarded: boolean, runTimeoutMs: number, progress: Progress, setup: PageSetup, html?: string): Promise<AuditReport> {
+/** Lets what was seen when keys were pressed replace what was only concluded. */
+async function checkKeys(walk: KeyboardWalk, options: Parameters<typeof pressKeys>[1]) {
+  const pressed: Pressed = { verdicts: new Map(), undecided: new Set(), issues: [], notes: [] };
+  // It keeps to the deadline by itself. This is for a browser that stops answering.
+  await withTimeout(pressKeys(walk.custom, options, pressed), Math.max(0, options.deadline + 3_000 - Date.now()), "Pressing keys")
+    .catch(() => { pressed.notes.push(`Pressing Enter and Space ran out of time, so not every custom control Tab reached was tried.`); });
+  for (const [target, verdict] of pressed.verdicts) {
+    walk.stops[target.index - 1].keys = verdict;
+    if (verdict !== "unknown" || pressed.undecided.has(target)) walk.issues = walk.issues.filter(i => i.rule !== "keyboard-inoperable" || i.selector !== target.selector);
+  }
+  for (const { issue: { rule, severity, wcag, message, selector, fix, ...rest } } of pressed.issues) {
+    walk.addIssue(rule, severity, wcag, message, selector, fix);
+    Object.assign(walk.issues[walk.issues.length - 1], rest);
+  }
+  walk.notes.push(...pressed.notes);
+}
+
+async function auditPage(context: BrowserContext, url: string, guarded: boolean, runTimeoutMs: number, progress: Progress, setup: PageSetup, newContext: NewContext, html?: string): Promise<AuditReport> {
   const started = Date.now(), component = html !== undefined && !isWholePage(html);
   // A component gets a doctype, or its styles would follow the rules for pages of the 1990s.
   const { page, assertAllowed } = await openPage(context, url, guarded, setup, component ? `<!doctype html>${html}` : html);
@@ -1432,6 +1459,8 @@ async function auditPage(context: BrowserContext, url: string, guarded: boolean,
   }
   // Last, because it can do without: what has no source location by then still has its component's name.
   await withTimeout(tracer.resolve(page, cdp), Math.max(0, Math.min(TRACE_BUDGET, started + runTimeoutMs - 5_000 - Date.now())), "Finding source files").catch(() => {});
+  if (setup.pressKeys) await checkKeys(walk, { newContext, startGate, guarded, deadline: started + runTimeoutMs - 8_000,
+    open: async fresh => (await openPage(fresh, url, guarded, setup, component ? `<!doctype html>${html}` : html)).page });
   const foreign = page.frames().length - frames.length;
   if (foreign > 0) notes.push(`${foreign} cross-origin or script-disabled iframe(s) were tabbed through where possible, but not checked by axe-core or for mouse-only controls.`);
   return report();
@@ -1460,11 +1489,12 @@ async function auditInBrowser(url: string, opts: AuditOptions, { runTimeoutMs = 
   const guard = guarded ? await startGuardProxy() : null;
   let browser: Browser | undefined;
   try {
-    browser = await launchBrowser(playwright.chromium, guard ? { proxy: { server: guard.url, bypass: "<-loopback>" }, args: GUARD_ARGS } : {});
-    const context = await browser.newContext({ ...device, ...(setup.viewport ? { viewport: setup.viewport } : {}), acceptDownloads: false, ...(guard ? { serviceWorkers: "block" as const } : {}) });
+    browser = await launchBrowser(playwright.chromium, guard ? { proxy: { server: guard.url, bypass: "<-loopback>" }, args: GUARD_ARGS } : setup.pressKeys ? { args: GUARD_ARGS } : {}); // pressed keys must not get out past the proxy either
+    const newContext: NewContext = more => browser!.newContext({ ...device, ...(setup.viewport ? { viewport: setup.viewport } : {}), acceptDownloads: false, ...(guard ? { serviceWorkers: "block" as const } : {}), ...more });
+    const context = await newContext({});
     const progress: Progress = {};
     const what = `Browser audit of ${url}`;
-    return await withTimeout(auditPage(context, url, guarded, runTimeoutMs, progress, setup, html), runTimeoutMs, what)
+    return await withTimeout(auditPage(context, url, guarded, runTimeoutMs, progress, setup, newContext, html), runTimeoutMs, what)
       .catch(e => { if (e instanceof TimedOut && e.what === what && progress.report) return progress.report(); throw e; });
   } finally {
     if (browser) await withTimeout(browser.close(), 10_000, "Closing the browser").catch(() => {});

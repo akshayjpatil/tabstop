@@ -202,8 +202,8 @@ test("MCP: keyboard_diff wants exactly one source for each version, and tools pa
   const call = await connect({ allowPrivateNetwork: false, run: async (name, args) => { seen.push([name, args]); throw new Error("stub"); } });
   for (const args of [{}, { before_html: "a" }, { before_html: "a", before_url: "https://a.test", after_html: "b" }]) assert.match((await call("keyboard_diff", args)).content[0].text, /exactly one of/);
   assert.equal(seen.length, 0);
-  await call("keyboard_diff", { before_url: "https://a.test", after_html: "b", click: ["#m"], viewport: "390x844", wait_for: "nav" });
-  const setup = { viewport: { width: 390, height: 844 }, waitFor: "nav", click: ["#m"] };
+  await call("keyboard_diff", { before_url: "https://a.test", after_html: "b", click: ["#m"], viewport: "390x844", wait_for: "nav", device: "Pixel 7", press_keys: true });
+  const setup = { device: "Pixel 7", viewport: { width: 390, height: 844 }, waitFor: "nav", click: ["#m"], pressKeys: true };
   await call("audit_html", { html: "x" }); await call("audit_html", { html: "x", click: ["#m"] }); await call("keyboard_walkthrough", { html: "x" });
   assert.deepEqual(seen, [["compareTargets", ["https://a.test", { html: "b" }, { allowPrivateNetwork: false, ...setup }]],
     ["auditSource", ["x", { mode: "dom", allowPrivateNetwork: false }]], ["auditSource", ["x", { mode: "browser", allowPrivateNetwork: false, click: ["#m"] }]],
