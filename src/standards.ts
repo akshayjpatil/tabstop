@@ -20,8 +20,8 @@ export interface Standard {
   id: string;
   name: string;
   region: string;
-  /** WCAG version the mandate references. All entries are Level AA (which includes A). */
-  wcag: WcagVersion;
+  /** WCAG version the mandate references, always at Level AA (which includes A). null = it names none, so no finding is left out. */
+  wcag: WcagVersion | null;
   /** law = binding on those it covers; guidance = recommended or voluntary. */
   status: "law" | "guidance";
   appliesTo: string;
@@ -78,17 +78,33 @@ export const STANDARDS: readonly Standard[] = [
     source: "https://www.access-board.gov/ict/", sourceType: "primary", lastChecked: "2026-12-25",
   },
   {
-    id: "eu-en-301-549", name: "European Accessibility Act and Web Accessibility Directive (EN 301 549 V3.2.1)", region: "European Union", wcag: "2.1",
-    status: "law", appliesTo: "Public sector websites and apps; in-scope consumer products and services such as e-commerce, banking, electronic communications, transport and e-books.",
-    citation: "Directive (EU) 2019/882; Directive (EU) 2016/2102; Implementing Decision (EU) 2018/2048 as amended by (EU) 2021/1339, which cites EN 301 549 V3.2.1 for Directive 2016/2102",
-    milestones: [{ date: "2025-06-28", who: "Products and services in scope of the European Accessibility Act" }],
+    id: "eu-en-301-549", name: "Web Accessibility Directive (EN 301 549 V3.2.1)", region: "European Union", wcag: "2.1",
+    status: "law", appliesTo: "Public sector websites and mobile apps. For private companies' products and services, see eu-eaa.",
+    citation: "Directive (EU) 2016/2102; Implementing Decision (EU) 2018/2048 as amended by (EU) 2021/1339, which cites EN 301 549 V3.2.1",
+    milestones: [
+      { date: "2019-09-23", who: "Websites published since 23 September 2018" },
+      { date: "2020-09-23", who: "All other websites" },
+      { date: "2021-06-23", who: "Mobile apps" },
+    ],
     obligations: [
-      "The EU Official Journal cites EN 301 549 V3.2.1 for the Web Accessibility Directive. We found no citation for the Accessibility Act, whose own requirements are in its Annex I.",
+      "Publish an accessibility statement.",
       "EN 301 549 has requirements beyond WCAG (for example documentation, support services and some hardware).",
       "EN 301 549 V4.1.1 (published September 2026) moves to WCAG 2.2. We found no sign that the EU Official Journal has cited it yet; check again.",
-      "Microenterprises providing services are exempt from the Accessibility Act, and it has transition periods up to 2030. Other exemptions and national transposition differ by member state.",
+      "Exemptions and national transposition differ by member state.",
     ],
     source: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:32021D1339", sourceType: "primary", lastChecked: "2026-12-25",
+  },
+  {
+    id: "eu-eaa", name: "European Accessibility Act", region: "European Union", wcag: null,
+    status: "law", appliesTo: "In-scope consumer products and services such as e-commerce, banking, electronic communications, transport and e-books.",
+    citation: "Directive (EU) 2019/882, Annex I",
+    milestones: [{ date: "2025-06-28", who: "Products and services in scope" }],
+    obligations: [
+      "The Act sets its own requirements in Annex I. It names neither WCAG nor EN 301 549, and we found no harmonised standard cited for it in the EU Official Journal. Ask which standard your national authority expects.",
+      "Annex I also covers information about the service, support services and products, which no web page check can see.",
+      "Microenterprises providing services are exempt, and there are transition periods up to 2030. Other exemptions and national transposition differ by member state.",
+    ],
+    source: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:32019L0882", sourceType: "primary", lastChecked: "2026-12-25",
   },
   {
     id: "uk-public-sector", name: "UK Public Sector Bodies Accessibility Regulations", region: "United Kingdom", wcag: "2.2",
@@ -179,6 +195,7 @@ export function getStandard(id: string): Standard {
 
 export function criterionInScope(criterion: string, standard: Standard): boolean {
   if (standard.excluded?.includes(criterion)) return false;
+  if (standard.wcag === null) return true;
   // 4.1.1 Parsing was removed in WCAG 2.2.
   if (criterion === "4.1.1") return standard.wcag !== "2.2";
   return (ADDED_IN[criterion] ?? "2.0") <= standard.wcag;
@@ -193,6 +210,8 @@ export interface StandardView {
   milestones: (Milestone & { upcoming: boolean })[];
   note: string;
 }
+
+export const describeWcag = (s: Pick<Standard, "wcag">) => (s.wcag ? `WCAG ${s.wcag} Level AA` : "names no WCAG version");
 
 /** Where an entry comes from, saying so when that is not the official publisher. */
 const describeSource = (s: Standard) => `Source checked ${s.lastChecked}` +
@@ -209,7 +228,7 @@ export function viewByStandard(issues: Issue[], id: string, today = new Date()):
   return {
     standard, relevant, beyond,
     milestones: standard.milestones.map(m => ({ ...m, upcoming: m.date > day })),
-    note: `Findings mapped to criteria referenced by ${standard.name}. This is not a compliance determination or legal advice; ` +
+    note: (standard.wcag ? `Findings mapped to criteria referenced by ${standard.name}. ` : `${standard.name} names no WCAG version, so no finding is mapped to it or left out. `) + `This is not a compliance determination or legal advice; ` +
       `automated checks cover only part of WCAG. ${describeSource(standard)}`,
   };
 }
@@ -231,7 +250,7 @@ export function withStandard(report: AuditReport, id: string, today = new Date()
 
 export function standardsToMarkdown(): string {
   return ["# Standards tabstop can map findings to", "",
-    ...STANDARDS.map(s => `- \`${s.id}\`: ${s.name} (${s.region}, WCAG ${s.wcag} AA, ${s.status}). ${s.appliesTo}` +
+    ...STANDARDS.map(s => `- \`${s.id}\`: ${s.name} (${s.region}, ${describeWcag(s)}, ${s.status}). ${s.appliesTo}` +
       (s.milestones.length ? ` Dates: ${s.milestones.map(m => `${m.date} (${m.who})`).join("; ")}.` : "") + ` ${describeSource(s)}`),
     "", "Not legal advice. tabstop maps findings to criteria; it does not determine compliance."].join("\n");
 }

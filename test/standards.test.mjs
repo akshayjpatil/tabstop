@@ -34,6 +34,15 @@ test("criteria are scoped by WCAG version and exclusions", () => {
   assert.ok(!criterionInScope("3.1.2", getStandard("il-si-5568")));
 });
 
+test("the Accessibility Act names no WCAG version, so nothing is mapped to one or left out", async () => {
+  const v = viewByStandard([issue("2.5.8 Target Size (Minimum)"), issue("1.4.11")], "eu-eaa");
+  assert.equal(v.relevant.length, 2); assert.equal(v.beyond.length, 0);
+  assert.match(v.note, /names no WCAG version/);
+  const md = toMarkdown(withStandard(await auditHtml("<html><body><img src=x.png></body></html>"), "eu-eaa"));
+  assert.match(md, /names no WCAG version/); assert.doesNotMatch(md, /WCAG null|criteria it references/);
+  assert.doesNotMatch(standardsToMarkdown(), /WCAG null/);
+});
+
 test("findings are split into relevant and beyond, never dropped", () => {
   const issues = [issue("2.4.7 Focus Visible"), issue("2.5.8 Target Size (Minimum)"), issue("WCAG 1.4.11"), issue("WCAG")];
   const v = viewByStandard(issues, "US-Section-508");

@@ -1,3 +1,4 @@
+import { describeWcag } from "./standards.js";
 import type { AuditReport, PageSetup } from "./types.js";
 
 // Everything that came from the audited page goes through inline() or code(), so page text
@@ -42,8 +43,8 @@ export function toMarkdown(r: AuditReport): string {
   if (r.notes.length) lines.push("**Limits of this run:**", "", ...r.notes.map(n => `- ${inline(n)}`), "");
   const std = r.standard;
   if (std) lines.push(`## Standard: ${std.name}`, "",
-    `${std.region} · WCAG ${std.wcag} Level AA · ${std.status} · applies to: ${std.appliesTo}`, "",
-    `${std.relevantCount} finding(s) on criteria it references, ${std.beyondCount} outside it. The score counts all findings.`, "",
+    `${std.region} · ${describeWcag(std)} · ${std.status} · applies to: ${std.appliesTo}`, "",
+    ...(std.wcag ? [`${std.relevantCount} finding(s) on criteria it references, ${std.beyondCount} outside it. The score counts all findings.`, ""] : []),
     ...std.milestones.map(m => `- ${m.date} (${m.upcoming ? "upcoming" : "in effect"}): ${m.who}`),
     ...std.obligations.map(o => `- Also check: ${o}`), "", std.note, "");
   if (!r.issues.length) lines.push("No issues found by these automated checks. Still test with a keyboard and a real screen reader.", "");

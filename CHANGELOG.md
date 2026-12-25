@@ -5,11 +5,11 @@
 ### Added
 
 - **Check menus, dialogs and phone layouts.** `--click`, `--wait-for` and `--viewport`
-  bring a page into the state you want before it is checked. They work with
+  (window size only, not device emulation) bring a page into the state you want before it is checked. They work with
   `tabstop audit` and `tabstop diff`, as inputs of the GitHub Action, and as `click`,
   `wait_for` and `viewport` in the MCP tools.
 - **`keyboard-inoperable` (WCAG 2.1.1):** reports a custom control that Tab reaches and a
-  click works, but where nothing handles Enter or Space. `tabstop diff` reports new ones
+  click works, but where no handler for Enter or Space was found. `tabstop diff` reports new ones
   as `inoperable`.
 - **`keyboard_diff` MCP tool:** an assistant can compare a page before and after its own
   change, from URLs or from HTML.
@@ -30,7 +30,9 @@
   refuses requests from web pages of other hosts, as the MCP specification requires.
 - `tabstop audit <url>` warns on stderr when no browser starts and it falls back to DOM mode.
   Use `--mode browser` in CI to fail instead.
-- Standards: 12 of the 13 entries now cite the official publisher, and reports say when one does not.
+- `eu-en-301-549` now covers only the Web Accessibility Directive (public sector). The European
+  Accessibility Act has its own entry, `eu-eaa`. It names no WCAG version, so no finding is left out.
+- Standards: 13 of the 14 entries now cite the official publisher, and reports say when one does not.
   Israel no longer counts 1.2.4, 1.2.5 and 3.1.2, which its standard leaves out at AA; Manitoba and
   Ontario list their earlier dates for public bodies.
 - `tabstop diff` and the Action now also fail on `inoperable` by default. If you set

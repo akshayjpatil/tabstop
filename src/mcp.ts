@@ -24,13 +24,15 @@ const standard = z.enum(STANDARDS.map(s => s.id) as [string, ...string[]]).optio
 const html = z.string().describe("HTML source: a whole page or a component. Relative stylesheets and scripts are not loaded, so inline what matters.");
 /** What to do before the page is checked. Same names in every tool. */
 const setupShape = {
-  viewport: z.string().optional().describe("Browser window size as WIDTHxHEIGHT, e.g. 390x844 to check the mobile layout. Default 1280x800. Needs a browser."),
+  viewport: z.string().optional().describe("Browser window size as WIDTHxHEIGHT, e.g. 390x844 for a narrow layout. Does not emulate a phone (no touch or mobile browser). Default 1280x800. Needs a browser."),
   wait_for: z.string().min(1).optional().describe("CSS selector of an element to wait for, when content loads late. Needs a browser."),
   click: z.array(z.string().min(1)).max(10).optional().describe("CSS selectors of elements to click first, in order, e.g. to open a menu or dialog and check what is in it. Each must match exactly one element. Needs a browser."),
 };
 type SetupArgs = { viewport?: string; wait_for?: string; click?: string[] };
 const toSetup = ({ viewport, wait_for, click }: SetupArgs): PageSetup => ({
   ...(viewport ? { viewport: parseViewport(viewport, "viewport") } : {}), ...(wait_for ? { waitFor: wait_for } : {}), ...(click?.length ? { click } : {}) });
+/** Tool descriptions are often all that an assistant reads before it reports to its user. */
+const LIMITS = "Covers only part of WCAG: no findings does not mean the page conforms, and it is no compliance verdict. Contrast, visible focus, target size and keyboard traps are measured only in a browser; the report says which mode ran. Does not simulate a screen reader.";
 const render = (r: AuditReport, format: string, id?: string) => {
   const report = id ? withStandard(r, id) : r;
   return format === "json" ? JSON.stringify(report, null, 2) : toMarkdown(report);
@@ -61,7 +63,7 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess }: 
 
   server.registerTool("audit_url", {
     title: "Audit a URL for accessibility",
-    description: "Audit a live web page for WCAG 2.2 AA issues: axe-core violations, keyboard tab order, focus visibility, headings, landmarks, labels, alt text. Returns a markdown report with score, severity, WCAG criterion, selector, and a concrete fix per issue. Set format=json for structured output.",
+    description: "Run automated checks on a live web page: axe-core rules for WCAG 2.0-2.2 A and AA, keyboard tab order, focus visibility, headings, landmarks, labels, alt text. " + LIMITS + " Returns a markdown report with score, severity, WCAG criterion, selector, and a concrete fix per issue. Set format=json for structured output.",
     inputSchema: { url: httpUrl, format, mode, standard, ...setupShape },
     annotations: annotations(true),
   }, ({ url, format, mode, standard, ...setup }, { signal }) => attempt(`Audit of ${url}`, async () => {
@@ -71,7 +73,7 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess }: 
 
   server.registerTool("audit_html", {
     title: "Audit an HTML string for accessibility",
-    description: "Audit raw HTML (e.g. a component's rendered output or a file's contents) for WCAG 2.2 AA issues with fixes. mode=browser renders it, runs its scripts and presses Tab through it; the default is static analysis. Returns markdown or JSON.",
+    description: "Audit raw HTML (e.g. a component's rendered output or a file's contents) with automated checks: axe-core rules for WCAG 2.0-2.2 A and AA, structure, labels, alt text. mode=browser renders it, runs its scripts and presses Tab through it; the default is static analysis. " + LIMITS + " Returns markdown or JSON.",
     inputSchema: { html, format, standard, ...setupShape, mode: z.enum(["auto", "dom", "browser"]).optional()
       .describe("dom (the default): static analysis. browser: render it in a real browser; fail if none is available, and the default when viewport, wait_for or click is given. auto: a browser when one is available, else dom.") },
     annotations: annotations(true),
@@ -90,7 +92,7 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess }: 
 
   server.registerTool("keyboard_walkthrough", {
     title: "Keyboard tab-order walkthrough",
-    description: "Return the exact sequence a keyboard user tabs through on a URL or HTML string (give exactly one), flagging positive tabindex, unnamed stops, and (in browser mode) stops with no visible focus indicator, followed by the keyboard issues found. Set click to open a menu or dialog first and walk that.",
+    description: "Return the exact sequence a keyboard user tabs through on a URL or HTML string (give exactly one), flagging positive tabindex, unnamed stops, and (in browser mode) stops with no visible focus indicator, followed by the keyboard issues found. Set click to open a menu or dialog first and walk that. Without a browser the sequence is predicted from the markup. Does not simulate a screen reader.",
     inputSchema: { url: httpUrl.optional(), html: html.optional(), mode, ...setupShape },
     annotations: annotations(true),
   }, async ({ url, html, mode, ...setup }, { signal }) => {

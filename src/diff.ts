@@ -22,7 +22,7 @@ export interface KeyboardDiff {
   focusLost: TabStop[];
   trapped: Issue[];
   unreachable: Issue[];
-  /** Tab reaches these, but Enter and Space do nothing. */
+  /** Tab reaches these, but no handler for Enter or Space was found. */
   inoperable: Issue[];
   /** The state both versions were checked in, when one was asked for. */
   setup?: PageSetup;
@@ -243,7 +243,7 @@ export function toDiffMarkdown(diff: KeyboardDiff, options: { label?: string; fa
   list("Keyboard traps", diff.trapped);
   stops("Lost: Tab no longer reaches these", "Was stop", diff.lost);
   list("Mouse only: new controls Tab cannot reach", diff.unreachable);
-  list("Enter and Space do nothing on these", diff.inoperable);
+  list("No handler for Enter or Space was found on these", diff.inoperable);
   stops("No visible focus", "Stop", diff.focusLost);
   table("Reordered", ["Name", "Element", "Was stop", "Now stop"],
     diff.moved.map(m => [inline(m.name) || "—", tableCode(m.selector), String(m.from), String(m.to)]));
@@ -252,7 +252,7 @@ export function toDiffMarkdown(diff: KeyboardDiff, options: { label?: string; fa
   stops("Not checked: the walk ended early", "Was stop", diff.notChecked);
   stops("Not compared: no visible focus, but the old version's walk did not get here", "Stop", diff.notCompared.focus);
   list("Not compared: mouse only, but the old version was not checked here", diff.notCompared.unreachable);
-  list("Not compared: Enter and Space do nothing, but the old version's walk did not get here", diff.notCompared.inoperable);
+  list("Not compared: no handler for Enter or Space was found, but the old version's walk did not get here", diff.notCompared.inoperable);
   if (diff.notes.length) lines.push("### Limits of this run", "", ...diff.notes.map(n => `- ${inline(n)}`), "");
   lines.push("_Automated keyboard comparison by [tabstop](https://github.com/akshayjpatil/tabstop). It does not replace testing with a keyboard and a screen reader._", "");
   return lines.join("\n");
