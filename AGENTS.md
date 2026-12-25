@@ -52,7 +52,9 @@ differentiators, in priority order:
   keyboard walks. `action.yml` + `scripts/action.mjs` run it on pull requests.
 - `src/mcp.ts` — MCP server, stdio + stateless Streamable HTTP (`$PORT/mcp`,
   `/health`). Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`,
-  `keyboard_diff`, `suggest_fixes`, `list_standards`.
+  `keyboard_diff`, `suggest_fixes`, `list_standards`. HTTP has no authentication, so it
+  binds to loopback unless `TABSTOP_HOST` is set (the Dockerfile sets it). `compose.yaml` is
+  the hardened way to run it, and CI starts it.
 - `src/setup.ts` — page state options (`viewport`, `waitFor`, `click`; `PageSetup` in
   `src/types.ts`), shared by the CLI, MCP tools and Action. They need a browser: never
   fall back to DOM mode when one is set.

@@ -30,7 +30,7 @@ npx -y tabstop audit https://example.com                     # markdown report
 npx -y tabstop audit page.html --mode browser                # measure a local file
 npx -y tabstop audit page.html --json                        # structured JSON
 npx -y tabstop audit page.html --fix                         # safe fixes, in place
-npx -y tabstop audit https://example.com --min-score 90      # CI gate
+npx -y tabstop audit https://example.com --mode browser --min-score 90   # CI gate
 npx -y tabstop audit https://example.com --click "#menu"     # open a menu first, then check
 ```
 
@@ -66,6 +66,13 @@ node dist/cli.js audit test/fixtures/inaccessible.html --mode browser   # demo
 HTML passed to the MCP tools can be checked in either mode too. In a browser it
 is loaded on its own, without its relative stylesheets and scripts.
 
+**In CI, pass `--mode browser`.** `auto` falls back to DOM mode when no browser
+starts. It warns on stderr, but the gate still runs on the smaller set of checks.
+With `--mode browser` the run exits `2` instead.
+
+Tab order, names and roles come from Chromium. tabstop does not run a screen reader, so
+it cannot tell you what NVDA, JAWS or VoiceOver announce.
+
 Each report has a Notes section saying what was not measured. Check the report's
 mode before reading anything into a missing finding.
 
@@ -95,7 +102,9 @@ versions. If a step cannot be done, the run stops with exit code `2`.
 - **Forms & media** — label association, image alt, link purpose, accessible names.
 
 Score = 100 − 15·critical − 8·serious − 4·moderate − 1·minor (floor 0). It is a
-triage number, not a measure of conformance.
+triage number, not a measure of conformance. One mistake in a shared component counts
+once per place it appears, so also read `byRule` (JSON) or the "Repeated" line, which
+count the findings of each rule.
 
 ## Keyboard diff
 
@@ -155,8 +164,8 @@ below `--min-score`), `2` usage or runtime error.
 | `TABSTOP_CHROMIUM_PATH` | Chromium or Chrome binary for browser mode |
 | `TABSTOP_NO_SANDBOX=1` | Start Chromium without its sandbox, which is on by default. Needed as root and in most containers (the Docker image sets it). Audited pages are untrusted, so use it only in a throwaway container or for pages you trust |
 | `TABSTOP_ALLOW_PRIVATE_NETWORK=1` | Let the HTTP server audit private-network addresses. It refuses them by default; stdio and the CLI allow them |
-| `PORT`, `TABSTOP_HOST` | HTTP server port (8080) and bind address (all interfaces) |
-| `TABSTOP_ALLOWED_HOSTS` | Comma-separated `Host` allowlist for the HTTP server |
+| `PORT`, `TABSTOP_HOST` | HTTP server port (8080) and bind address. Default `127.0.0.1`: only this machine can connect. The Docker image sets `0.0.0.0` |
+| `TABSTOP_ALLOWED_HOSTS` | Comma-separated host names the HTTP server answers to. When set, requests with a browser `Origin` from elsewhere are refused too. A server on loopback always allows only loopback names and these |
 | `TABSTOP_MAX_CONCURRENT_AUDITS` | MCP server audits running at once (2); 10 more queue |
 | `TABSTOP_AUDIT_TIMEOUT_MS` | MCP server limit per audit (130000) |
 
@@ -194,7 +203,7 @@ Tools: `audit_url`, `audit_html`, `keyboard_walkthrough`, `keyboard_diff`,
 ```
 
 **Remote (ChatGPT, Perplexity, hosted connectors)** — deploy the Dockerfile
-(it includes Chromium) behind HTTPS, then add `https://<your-host>/mcp` as a
+(it includes Chromium; `compose.yaml` runs it locked down) behind HTTPS, then add `https://<your-host>/mcp` as a
 custom MCP connector. Perplexity: Settings → Connectors → Add custom connector →
 paste the URL (Streamable HTTP). ChatGPT: Settings → Connectors → add the same
 URL. No public instance is hosted, and the server has no authentication; read

@@ -5,7 +5,7 @@ import { once } from "node:events";
 import http from "node:http";
 import net from "node:net";
 import { mkdtemp, readdir, readFile, rm, symlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -44,7 +44,7 @@ async function startHttp(env = {}) {
 }
 
 const report = over => ({ tool: "tabstop", version: "0", target: "t", mode: "dom", timestamp: "", score: 1, summary: { critical: 0, serious: 0, moderate: 0, minor: 0, total: 0 },
-  issues: [], tabOrder: [], structure: { headings: [], landmarks: [] }, notes: [], ...over });
+  byRule: [], issues: [], tabOrder: [], structure: { headings: [], landmarks: [] }, notes: [], ...over });
 /** In-memory client against buildServer with the audit work stubbed out. */
 async function connect(options) {
   const client = new Client({ name: "test", version: "0" });
@@ -217,6 +217,31 @@ test("HTTP: a page too heavy to audit times out without blocking other clients",
   } finally { s.stop(); }
 });
 
+test("HTTP: only this machine can connect unless TABSTOP_HOST says otherwise", async t => {
+  const lan = Object.values(networkInterfaces()).flat().find(a => a.family === "IPv4" && !a.internal)?.address;
+  if (!lan) return t.skip("no address besides loopback");
+  const reachable = async env => {
+    const s = await startHttp(env);
+    try { return await fetch(`http://${lan}:${s.port}/health`).then(r => r.ok, () => false); } finally { s.stop(); }
+  };
+  assert.equal(await reachable({}), false);
+  assert.equal(await reachable({ TABSTOP_HOST: "0.0.0.0" }), true);
+});
+
+test("HTTP: with a Host allowlist, a browser Origin outside it is refused", async () => {
+  for (const [env, good, bad] of [
+    [{}, ["http://localhost:6274", "http://127.0.0.1"], ["https://evil.example", "null", "http://localhost.evil.example"]],
+    [{ TABSTOP_ALLOWED_HOSTS: "a.example" }, ["https://a.example"], ["https://b.example"]],
+    [{ TABSTOP_HOST: "0.0.0.0" }, ["https://any.example"], []],
+  ]) {
+    const s = await startHttp(env);
+    try {
+      for (const origin of good) assert.equal((await s.post(init, { origin })).status, 200, origin);
+      for (const origin of bad) assert.equal((await s.post(init, { origin })).status, 403, origin);
+    } finally { s.stop(); }
+  }
+});
+
 test("HTTP: Host allowlist is opt-in, and on by default for a loopback bind", async () => {
   // fetch() cannot set Host, so use http.request.
   const status = (port, host) => new Promise((resolve, reject) => {
@@ -224,9 +249,9 @@ test("HTTP: Host allowlist is opt-in, and on by default for a loopback bind", as
     req.on("error", reject); req.end(JSON.stringify(init));
   });
   for (const [env, good, bad] of [
-    [{}, ["any.example", "x:1"], []],
+    [{}, ["localhost:1", "127.0.0.1"], ["evil.example"]],
+    [{ TABSTOP_HOST: "0.0.0.0" }, ["any.example", "x:1"], []],
     [{ TABSTOP_ALLOWED_HOSTS: "a.example, B.example" }, ["a.example", "b.example:443", "localhost"], ["evil.example", "a.example.evil"]],
-    [{ TABSTOP_HOST: "127.0.0.1" }, ["localhost:1", "127.0.0.1"], ["evil.example"]],
   ]) {
     const s = await startHttp(env);
     try {

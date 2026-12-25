@@ -35,6 +35,9 @@ export function toMarkdown(r: AuditReport): string {
     `**Score: ${r.score}/100** · ${r.summary.total} issue(s) ` +
     `(${r.summary.critical} critical, ${r.summary.serious} serious, ${r.summary.moderate} moderate, ${r.summary.minor} minor) · ` +
     `mode: ${r.mode} · ${r.timestamp}`, "");
+  const repeated = r.byRule.filter(g => g.count > 1);
+  if (repeated.length) lines.push(`Repeated: ${repeated.map(g => `${inline(g.rule)} ×${g.count} (${g.severity})`).join(", ")}. ` +
+    "Repeats of one rule often share a cause, such as one component.", "");
   if (r.setup) lines.push(`Checked ${describeSetup(r.setup)}.`, "");
   if (r.notes.length) lines.push("**Limits of this run:**", "", ...r.notes.map(n => `- ${inline(n)}`), "");
   const std = r.standard;

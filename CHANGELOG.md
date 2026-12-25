@@ -16,8 +16,21 @@
 - **HTML in a real browser:** `audit_html` and `keyboard_walkthrough` can render HTML and
   press Tab through it, instead of only predicting the tab order.
 
+- **Repeated findings:** reports count the findings of each rule (`byRule` in JSON, a
+  "Repeated" line in markdown), because many of one kind often share a cause. The score is
+  calculated as before.
+- **`compose.yaml`** runs the HTTP server in a locked-down container. CI builds the image and
+  audits a page in it.
+
 ### Changed
 
+- **`tabstop mcp --http` accepts connections only from the same machine by default**, because it
+  has no authentication. Set `TABSTOP_HOST=0.0.0.0` for the old behaviour; the Docker image does.
+- When the HTTP server checks host names (on loopback, or with `TABSTOP_ALLOWED_HOSTS`), it also
+  refuses requests from web pages of other hosts, as the MCP specification requires.
+- `tabstop audit <url>` warns on stderr when no browser starts and it falls back to DOM mode.
+  Use `--mode browser` in CI to fail instead.
+- `tabstop standards` and reports say when a mandate's source is not the official publisher.
 - `tabstop diff` and the Action now also fail on `inoperable` by default. If you set
   `--fail-on` or `fail-on` yourself, add it to your list.
 - `keyboard_walkthrough` uses a real browser for `html` when one is available, as it

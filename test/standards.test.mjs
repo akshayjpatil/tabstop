@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert";
-import { STANDARDS, getStandard, criterionInScope, viewByStandard, withStandard } from "../dist/standards.js";
+import { STANDARDS, getStandard, criterionInScope, standardsToMarkdown, viewByStandard, withStandard } from "../dist/standards.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import { auditHtml } from "../dist/engine.js";
 import { toMarkdown } from "../dist/report.js";
@@ -45,6 +45,15 @@ test("milestones are dated relative to today and no compliance verdict is given"
   assert.deepEqual(v.milestones.map(m => m.upcoming), [false, true]);
   assert.match(v.note, /not a compliance determination/);
   assert.doesNotMatch(JSON.stringify(v), /\b(compliant|passes|certified)\b/i);
+});
+
+test("a source that is not the official publisher is called that wherever dates are shown", () => {
+  const list = standardsToMarkdown().split("\n");
+  for (const s of STANDARDS) {
+    const line = list.find(l => l.startsWith(`- \`${s.id}\``));
+    assert.ok(line.includes(s.source) && line.includes(s.lastChecked), s.id);
+    for (const text of [line, viewByStandard([], s.id).note]) assert.equal(/not the official publisher/.test(text), s.sourceType === "secondary", s.id);
+  }
 });
 
 test("unknown standard names the valid ids", () => {

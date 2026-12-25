@@ -37,6 +37,19 @@ jobs:
         if: github.event_name == 'pull_request'
         uses: ./
         with: { pages: test/fixtures/accessible.html }
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose up --build --detach --wait --wait-timeout 60
+      - name: Audit a page in the locked-down container's own Chromium
+        run: |
+          curl --fail-with-body --silent --show-error --max-time 120 http://127.0.0.1:8080/mcp \
+            -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"audit_html","arguments":{"html":"<button>Save</button>","mode":"browser","format":"json"}}}' | tee result.json
+          jq -e '.result.isError != true and (.result.content[0].text | fromjson | .mode == "browser" and (.tabOrder | length) == 1)' result.json
+      - if: failure()
+        run: docker compose logs
   browser:
     runs-on: ubuntu-latest
     steps:

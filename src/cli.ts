@@ -31,13 +31,15 @@ Options:
   --fix         Apply safe deterministic fixes to a local file (writes in place, lists changes on stderr)
   --mode        auto | dom | browser. URLs default to auto: a real browser when available, else DOM.
                 Local files use DOM analysis unless you pass --mode browser, so CI scores stay stable.
+                In CI, pass --mode browser: the run then fails if no browser starts, instead of checking less.
   --standard    Mark which findings a standard or mandate references (see tabstop standards).
                 The default gate then counts only those; --min-score still counts everything.
   --min-score   Fail if the score is below N, 0-100 (CI gate; default: fail on any critical/serious)
   --fail-on     diff only. Comma-separated kinds that fail: ${FAIL_KINDS.join(", ")}, or none.
                 Default: ${DEFAULT_FAIL_ON.join(",")}
   --label       diff only. A name for the page in the report heading
-  --port        Port for mcp --http (default: $PORT or 8080)
+  --port        Port for mcp --http (default: $PORT or 8080). Only this machine can connect unless
+                TABSTOP_HOST is set, for example to 0.0.0.0
 
 Page options (these need a browser, so audit then uses browser mode; diff does the same to both versions):
   --click       Click the element this selector matches first, e.g. to open a menu. Repeat it for more clicks
@@ -158,6 +160,9 @@ async function main() {
   const audited = isUrl ? await auditUrl(target, { mode, ...setup })
     : mode === "browser" || needsBrowser ? { ...await auditUrl(pathToFileURL(resolve(target)).href, { mode: "browser", ...setup }), target }
     : await auditHtml(source, target);
+  // The report says so too, but a gate that got weaker must not go unnoticed in a CI log.
+  if (isUrl && audited.mode === "dom" && mode !== "dom")
+    console.error("tabstop: no browser could be started, so contrast, visible focus and keyboard traps were not checked. Use --mode browser to fail instead.");
   const report = values.standard === undefined ? audited : withStandard(audited, values.standard);
   console.log(values.json ? JSON.stringify(report, null, 2) : toMarkdown(report));
   // Set exitCode rather than calling process.exit(), which can cut off output still in the pipe.

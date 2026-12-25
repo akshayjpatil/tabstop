@@ -154,6 +154,11 @@ const sendJson = (res: ServerResponse, status: number, body: unknown, headers: R
 const rpcError = (res: ServerResponse, status: number, code: number, message: string, headers?: Record<string, string>) =>
   sendJson(res, status, { jsonrpc: "2.0", error: { code, message }, id: null }, headers);
 
+/** The host name in an Origin header, or "" for an opaque or malformed one. */
+function originHost(origin: string): string {
+  try { return new URL(origin).hostname; } catch { return ""; }
+}
+
 /** The request body, or null once it exceeds the cap. */
 async function readBody(req: IncomingMessage): Promise<string | null> {
   if (Number(req.headers["content-length"]) > MAX_BODY_BYTES) return null;
@@ -175,6 +180,8 @@ function createHttpServer(options: ServerOptions, allowedHosts: string[] | null)
     if (allowedHosts) {
       const host = /^(\[[^\]]*\]|[^:]*)(:\d+)?$/.exec(req.headers.host ?? "")?.[1].toLowerCase();
       if (!host || !allowedHosts.includes(host)) return void rpcError(res, 403, -32000, "Host not allowed. Set TABSTOP_ALLOWED_HOSTS to the names this server is reached by.");
+      // Only browsers send Origin. The MCP specification requires refusing unknown ones.
+      if (req.headers.origin !== undefined && !allowedHosts.includes(originHost(req.headers.origin))) return void rpcError(res, 403, -32000, "Origin not allowed. Add its host name to TABSTOP_ALLOWED_HOSTS.");
     }
     // Stateless: there is no session to stream to (GET) or end (DELETE).
     if (req.method !== "POST") return void rpcError(res, 405, -32000, "Method not allowed. Use POST.", { allow: "POST" });
@@ -215,17 +222,20 @@ export async function startMcp(mode: "stdio" | "http", port = envInt("PORT", 808
 
   const allowPrivateNetwork = process.env.TABSTOP_ALLOW_PRIVATE_NETWORK === "1";
   const run = isolatedRunner(limits);
-  const bind = process.env.TABSTOP_HOST?.trim() || undefined;
+  // There is no authentication, so other machines get in only when asked for (the Docker image does).
+  const bind = process.env.TABSTOP_HOST?.trim() || "127.0.0.1";
   const names = (process.env.TABSTOP_ALLOWED_HOSTS ?? "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
   // Host checks stop DNS rebinding from web pages. A public server can sit behind any domain, so they are
   // opt-in there; one bound to loopback defaults to loopback names, the same convention as the MCP SDK.
-  const boundToLoopback = bind !== undefined && ["localhost", "127.0.0.1", "::1"].includes(bind);
+  const boundToLoopback = ["localhost", "127.0.0.1", "::1"].includes(bind);
   const allowedHosts = names.length || boundToLoopback ? [...names, ...LOOPBACK_NAMES] : null;
 
   const http = createHttpServer({ allowPrivateNetwork, run }, allowedHosts);
   await new Promise<void>((resolve, reject) => { http.once("error", reject); http.listen(port, bind, resolve); });
   http.on("error", e => console.error(`tabstop: ${e.message}`));
   console.error(`tabstop MCP (Streamable HTTP) listening on :${(http.address() as AddressInfo).port}/mcp`);
+  console.error(boundToLoopback ? "tabstop: only this machine can connect. Set TABSTOP_HOST=0.0.0.0 to accept connections from others."
+    : `tabstop: listening on ${bind} without authentication or rate limits. Anyone who can reach this port can run audits.`);
   if (allowPrivateNetwork) console.error("tabstop: TABSTOP_ALLOW_PRIVATE_NETWORK=1 — callers can audit private addresses. Do not expose this server publicly.");
 
   let stopping = false;

@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,9 +10,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const cwd = fileURLToPath(new URL("..", import.meta.url));
 const good = "test/fixtures/accessible.html", bad = "test/fixtures/inaccessible.html";
-function cli(...args) {
+/** As on a machine without the optional playwright-core, whatever browsers this one has. */
+const HIDE_PLAYWRIGHT = "data:text/javascript," + encodeURIComponent(`import { registerHooks } from "node:module";
+  registerHooks({ resolve(name, context, next) { if (name === "playwright-core") throw new Error("hidden"); return next(name, context); } });`);
+const cli = (...args) => cliWith({}, ...args);
+function cliWith(env, ...args) {
   return new Promise(resolve => {
-    const p = spawn("node", ["dist/cli.js", ...args], { cwd });
+    const p = spawn("node", ["dist/cli.js", ...args], { cwd, env: { ...process.env, ...env } });
     let out = "", err = "";
     p.stdout.on("data", d => { out += d; }); p.stderr.on("data", d => { err += d; });
     p.on("close", code => resolve({ code, out, err }));
@@ -56,6 +62,20 @@ test("usage errors exit 2, print to stderr only", async () => {
     assert.equal(r.code, 2, args.join(" ")); assert.match(r.err, message, args.join(" ")); assert.equal(r.out, "");
     assert.doesNotMatch(r.err, /\n\s+at /, "no stack trace");
   }
+});
+
+test("a URL audit that falls back to DOM mode warns on stderr; --mode browser fails instead", async () => {
+  const page = createServer((_q, r) => { r.setHeader("content-type", "text/html"); r.end("<!doctype html><html lang=en><title>t</title><main><h1>Hi</h1></main>"); }).listen(0, "127.0.0.1");
+  await once(page, "listening");
+  const url = `http://127.0.0.1:${page.address().port}/`, noBrowser = { NODE_OPTIONS: `--import ${HIDE_PLAYWRIGHT}` };
+  try {
+    const auto = await cliWith(noBrowser, "audit", url, "--json");
+    assert.equal(auto.code, 0); assert.equal(JSON.parse(auto.out).mode, "dom");
+    assert.match(auto.err, /no browser could be started.*--mode browser/);
+    assert.equal((await cliWith(noBrowser, "audit", url, "--mode", "dom")).err, "");
+    const strict = await cliWith(noBrowser, "audit", url, "--mode", "browser", "--min-score", "0");
+    assert.equal(strict.code, 2); assert.match(strict.err, /no browser could be started/);
+  } finally { page.closeAllConnections(); page.close(); }
 });
 
 test("--fix writes the file and keeps --json stdout pure", async () => {

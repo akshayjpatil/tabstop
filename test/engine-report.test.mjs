@@ -20,6 +20,15 @@ test("page content cannot inject markdown structure", async () => {
   assert.match(md, /- \*\*HTML:\*\* ``` <img/); // fence is longer than the content's backticks
 });
 
+test("findings are counted by rule, worst first, and repeats are pointed out", async () => {
+  const r = await auditHtml('<html lang="en"><title>t</title><main><h1>Hi</h1><h3>Skip</h3><img src="a"><img src="b"><img src="c"></main>');
+  assert.deepEqual(r.byRule[0], { rule: "image-alt", severity: "critical", count: 3 });
+  assert.equal(r.byRule.reduce((n, g) => n + g.count, 0), r.summary.total);
+  assert.match(toMarkdown(r), /^Repeated: image-alt ×3 \(critical\)\. /m);
+  const single = await auditHtml('<html lang="en"><title>t</title><main><h1>Hi</h1><img src="a"></main>');
+  assert.doesNotMatch(toMarkdown(single), /^Repeated:/m);
+});
+
 test("ordinary content is left readable, and notes are rendered", async () => {
   const r = await auditHtml('<html lang="en"><title>t</title><main><h1>Hi</h1><a href="/">first_name & co. (v1.2)</a>', "https://x.test/a_b?c=1");
   const md = toMarkdown(r);

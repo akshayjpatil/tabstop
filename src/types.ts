@@ -23,6 +23,8 @@ export interface AuditReport {
   tool: "tabstop"; version: string; target: string; mode: "browser" | "dom";
   timestamp: string; score: number;
   summary: Record<Severity, number> & { total: number };
+  /** Findings counted by rule, worst first. Many of one rule often share a cause, such as one component. */
+  byRule: { rule: string; severity: Severity; count: number }[];
   issues: Issue[]; tabOrder: TabStop[];
   structure: { headings: { level: number; text: string }[]; landmarks: string[] };
   /** Honest limits of this run: what was not measured, or why browser mode was not used. */

@@ -1,6 +1,6 @@
 ---
 name: tabstop
-description: Audit web pages and HTML for accessibility (WCAG 2.2 AA) — keyboard tab order, focus visibility, headings, landmarks, labels, alt text, contrast — and apply safe deterministic fixes. Use when the user asks to check accessibility/a11y, WCAG compliance, keyboard navigation, screen-reader readiness, or to fix accessibility issues in a page, component, or PR.
+description: Audit web pages and HTML for accessibility (WCAG 2.2 AA) — keyboard tab order, focus visibility, headings, landmarks, labels, alt text, contrast — and apply safe deterministic fixes. Use when the user asks to check accessibility/a11y, WCAG compliance, keyboard navigation, names and labels for screen readers, or to fix accessibility issues in a page, component, or PR.
 license: MIT
 metadata:
   author: Akshay Patil
@@ -62,7 +62,7 @@ npx -y tabstop audit https://example.com          # markdown report
 npx -y tabstop audit page.html --mode browser      # measure a local file
 npx -y tabstop audit page.html --json             # structured JSON
 npx -y tabstop audit page.html --fix              # safe fixes in place
-npx -y tabstop audit https://example.com --min-score 90   # CI gate
+npx -y tabstop audit https://example.com --mode browser --min-score 90   # CI gate
 npx -y tabstop audit https://example.com --click "#menu"  # open a menu first
 npx -y tabstop diff before.html after.html                # what keyboard users lost
 ```
@@ -72,19 +72,22 @@ Exit codes: 0 passed, 1 gate failed, 2 usage or runtime error.
 ## Workflow
 
 1. **Audit first.** Run `audit_url`/`audit_html` before changing anything.
-   Report the score and group issues by severity (critical → minor).
+   Report the score and group issues by severity (critical → minor). When a rule repeats
+   (`byRule` in JSON), look for the shared component or style behind it and report it once,
+   with the number of places affected.
 2. **Walk the tab order** with `keyboard_walkthrough` when the complaint is
    keyboard navigation, focus, or "can I use this without a mouse".
 3. **Fix in severity order.** Use `suggest_fixes` for the deterministic set
    (lang, image TODO flags, labels taken from placeholder text only,
-   positive-tabindex cleanup). Images stay reported until described. Then hand-fix the rest using each issue's `fix` guidance.
+   positive-tabindex cleanup). Images stay reported until described. Then hand-fix the rest using each issue's `fix` guidance, in the shared component where there is one.
 4. **Never invent content.** Alt text, labels, and link text need human
    meaning. tabstop flags them as TODO — ask the user or write descriptive
    text from visible context; never ship `alt="image"` or `aria-label="button"`.
 5. **Re-audit** after fixes and report the before/after score. After changing markup,
    styles or scripts, run `keyboard_diff` to check that nothing was lost for keyboard users. Note honestly
    that automated checks cover only part of WCAG — recommend a
-   manual keyboard + screen-reader pass for anything user-facing.
+   manual keyboard + screen-reader pass for anything user-facing. tabstop does not run a
+   screen reader, so never say how one would announce something.
 
 ## Rules
 

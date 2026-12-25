@@ -14,4 +14,4 @@ jobs:
           export TABSTOP_CHROMIUM_PATH="$(command -v google-chrome)"
           npx -y tabstop audit ./dist/index.html --mode browser --min-score 90
           # or against a preview deployment:
-          # npx -y tabstop audit "$PREVIEW_URL" --min-score 90
+          # npx -y tabstop audit "$PREVIEW_URL" --mode browser --min-score 90

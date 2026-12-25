@@ -82,23 +82,29 @@ for a package that already exists:
 ## Hosting the remote MCP 🌐 (unlocks ChatGPT/Perplexity/reviewers)
 
 ```bash
-docker build -t tabstop . && docker run -p 8080:8080 -e PORT=8080 tabstop
-# → POST https://<host>/mcp   ·   GET /health
+TABSTOP_ALLOWED_HOSTS=tabstop.example.com docker compose up --build --detach
+# → POST http://127.0.0.1:8080/mcp   ·   GET /health
 ```
 
-Any HTTPS host works (Fly.io, Render, Cloud Run, a VPS behind Caddy).
+[`compose.yaml`](compose.yaml) runs the container without capabilities, with a
+read-only file system and with memory and process limits. It publishes the port
+on loopback only, for an HTTPS proxy such as Caddy on the same machine. Hosts
+that take an image instead (Fly.io, Render, Cloud Run) do not read that file:
+set the same limits there.
+
+Before anyone else can reach it, also put these in front, because tabstop has none
+of them: authentication, a rate limit per client, and egress rules that block
+your private network and the cloud metadata address.
+
 The image runs as a non-root user and includes Debian's Chromium. It sets
 `TABSTOP_NO_SANDBOX=1`, because Chromium's own sandbox generally cannot start
 under Docker's default seccomp profile, so the container is the isolation
-boundary for untrusted pages: drop capabilities, limit memory and processes,
-mount no secrets.
+boundary for untrusted pages. Mount no secrets in it.
 
-The remote server is unauthenticated and stateless — fine for a public read-only
-auditor; add OAuth (dynamic client registration) before any
-write-capable tool ships. SSRF note: audit_url fetches arbitrary URLs.
-The HTTP server refuses private-network addresses unless
-`TABSTOP_ALLOW_PRIVATE_NETWORK=1`; still keep it behind egress rules
-and put a per-client rate limit in front, because the server has none.
+`audit_url` fetches any URL it is given. The HTTP server refuses private-network
+addresses unless `TABSTOP_ALLOW_PRIVATE_NETWORK=1`; the egress rules are the
+second line of defence. Add OAuth (dynamic client registration) to tabstop itself
+before any write-capable tool ships.
 
 ## Checklist split
 
