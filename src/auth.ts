@@ -84,6 +84,8 @@ export function readAuthConfig(env: NodeJS.ProcessEnv): AuthConfig | null {
     };
     const scopes = scopeList("TABSTOP_OAUTH_SCOPE", scope);
     if (audience && /\s/.test(audience)) throw new Error("TABSTOP_OAUTH_AUDIENCE must be one value, without spaces.");
+    // Where `aud` is only the application's ID, ID tokens and app-only tokens carry it too. A scope is what keeps those out.
+    if (audience && !scopes.length) throw new Error("TABSTOP_OAUTH_AUDIENCE needs TABSTOP_OAUTH_SCOPE as well, or tokens that were never meant for this API would be accepted.");
     if (authorizationServer && secureUrl("TABSTOP_OAUTH_AUTHORIZATION_SERVER", authorizationServer).search) throw new Error("TABSTOP_OAUTH_AUTHORIZATION_SERVER must not contain a query string.");
     // The issuer is compared as text, as the specifications require, so it is kept exactly as given.
     oauth = { issuer, resource: url.href.replace(/\/$/, ""), jwksUrl, scopes, audience, authorizationServer, advertisedScopes: advertised ? scopeList("TABSTOP_OAUTH_ADVERTISED_SCOPE", advertised) : undefined };

@@ -1,6 +1,6 @@
 // The pull request comment of the GitHub Action: what it says, which comment is ours, and the few
 // REST calls it takes. Page text is untrusted, and a comment can notify people and link issues.
-import { readFileSync } from "node:fs";
+import { closeSync, readFileSync } from "node:fs";
 import { diffFailures, FAIL_KINDS, toDiffMarkdown } from "../dist/diff.js";
 import { code, inline } from "../dist/report.js";
 
@@ -9,9 +9,14 @@ const LIMIT = 65_000;
 const FOOTER = "_Automated keyboard comparison by [tabstop](https://github.com/akshayjpatil/tabstop). It does not replace testing with a keyboard and a screen reader._";
 const MAX_PAGES_LISTED = 50, MAX_EXAMPLES = 5;
 
+/** Reads standard input and closes it: an old bash gives it as a deleted file, which could be opened again through /proc. */
+function readOnce() {
+  try { return readFileSync(0, "utf8"); } finally { closeSync(0); }
+}
+
 /** Takes the token out of the environment, so that no browser or other child process inherits it. A job
  *  that also exports it under another name has that removed too. */
-export function takeToken(env, stdin = () => readFileSync(0, "utf8")) {
+export function takeToken(env, stdin = readOnce) {
   // The action passes it on standard input: what a process is started with stays readable in /proc for as long as it runs.
   const token = ((env.TABSTOP_TOKEN_STDIN ? stdin() : env.INPUT_GITHUB_TOKEN) ?? "").trim();
   delete env.TABSTOP_TOKEN_STDIN;

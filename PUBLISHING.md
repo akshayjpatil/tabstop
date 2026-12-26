@@ -140,7 +140,8 @@ the specification expects:
 
 **Microsoft Entra** (v2.0 tokens) needs the first two. Register an application for
 this server, set its Application ID URI to the resource URL, expose a scope such as
-`mcp.access`, and set `requestedAccessTokenVersion` to 2. Then:
+`mcp.access`, and set `requestedAccessTokenVersion` to 2. An `https://` Application
+ID URI needs a domain that is verified in your tenant. Then:
 
 ```bash
 TABSTOP_OAUTH_ISSUER=https://login.microsoftonline.com/<tenant-id>/v2.0
@@ -150,7 +151,8 @@ TABSTOP_OAUTH_SCOPE=mcp.access
 TABSTOP_OAUTH_ADVERTISED_SCOPE=https://tabstop.example.com/mcp/mcp.access
 ```
 
-Name one tenant: the multi-tenant issuers do not match any token. This follows
+The scope is required: `aud` is the client ID in ID tokens and app-only tokens
+too, and the scope is what keeps those out. Name one tenant: the multi-tenant issuers do not match any token. This follows
 Microsoft's documentation and has not been tried against a real tenant. If a client
 cannot sign in, check the authorization server Microsoft's current MCP guide names,
 and set `TABSTOP_OAUTH_AUTHORIZATION_SERVER` to it.
@@ -236,7 +238,9 @@ addresses on any port. The authorization server must be on a public address. It 
 not replace your platform's rules: the Docker host may still be reachable on the
 internal network's gateway address, and the second container does not know the
 host's public address. The server's `TABSTOP_EGRESS_PROXY` and `dist/egress.js` work
-without Compose too.
+without Compose too. Point it only at `dist/egress.js`: with it set, what a host
+name resolves to is checked there and not by the server, so a general proxy such as
+Squid would let pages reach private addresses.
 
 On a Docker host, rules for the container's forwarded traffic go in the `DOCKER-USER`
 chain; traffic to the host itself passes `INPUT` instead, so it needs rules in both.

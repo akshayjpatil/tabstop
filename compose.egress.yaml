@@ -1,6 +1,7 @@
 # compose.yaml with no route out of the server's container: docker compose -f compose.yaml -f compose.egress.yaml up --build
 # The container that runs Chromium is on an internal network only. A second one, which runs no page, is its way out (to public
-# addresses only) and its way in. A page that breaks out of the browser then still has nowhere else to connect to.
+# addresses only) and its way in. A page that breaks out of the browser then still has no route to other networks, though the
+# Docker host itself may answer on the internal network's gateway address: see "Outbound network rules" in PUBLISHING.md.
 # Your authorization server must be on a public address. Needs Docker Compose 2.24 or later.
 services:
   tabstop:

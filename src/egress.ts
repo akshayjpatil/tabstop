@@ -16,17 +16,18 @@ try {
   const forward = process.env.TABSTOP_FORWARD?.trim();
   const to = forward ? /^(\d+)=([\w.-]+):(\d+)$/.exec(forward) : null;
   if (forward && !to) throw new Error("TABSTOP_FORWARD must be listenport=host:port, such as 8080=tabstop:8080.");
+  const way = to && { listen: port("TABSTOP_FORWARD", to[1]), host: to[2], port: port("TABSTOP_FORWARD", to[3]) };
   // No upstream: this is the end of the chain, whatever the environment says.
   await createNetwork().startGate({ guarded: true, host, port: listen });
   console.error(`tabstop egress proxy on ${host}:${listen}, to public addresses only`);
-  if (to) {
+  if (way) {
     const server = net.createServer(client => {
-      const up = net.connect({ host: to[2], port: port("TABSTOP_FORWARD", to[3]) });
+      const up = net.connect({ host: way.host, port: way.port });
       client.on("error", () => up.destroy()); up.on("error", () => client.destroy());
       client.pipe(up).pipe(client);
     });
     server.on("error", e => { console.error(`tabstop: ${e.message}`); process.exit(2); });
-    server.listen(port("TABSTOP_FORWARD", to[1]), host);
+    server.listen(way.listen, host);
   }
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(0));
 } catch (e) {

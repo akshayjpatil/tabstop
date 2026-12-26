@@ -36,7 +36,7 @@ export function egressProxy(value = process.env.TABSTOP_EGRESS_PROXY): { host: s
   return { host: url.hostname.replace(/^\[|\]$/g, ""), port: Number(url.port || 80) };
 }
 
-const MAX_REDIRECTS = 10;
+const MAX_REDIRECTS = 10, LINGER_MS = 5_000;
 const NON_PUBLIC_V4: [string, number][] = [
   ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12],
   ["192.0.0.0", 24], ["192.0.2.0", 24], ["192.88.99.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24],
@@ -264,6 +264,8 @@ export function createNetwork(deps: NetworkDeps = {}) {
         up.on("error", e => { if (!open) refuse(statusFor(e)); });
         up.on("close", () => { clearTimeout(connectTimer); if (open) client.destroy(); });
         client.on("close", () => up.destroy());
+        // A client that has finished gets a moment for the rest of the answer. A target that never closes would keep the tunnel for good.
+        client.once("end", () => { const linger = setTimeout(() => client.destroy(), LINGER_MS); client.once("close", () => clearTimeout(linger)); });
         };
         if (!via) return join(track(net.connect({ host: hostname.replace(/^\[|\]$/g, ""), port: Number(port || 80), ...checked })), false);
         const given = new AbortController(), timer = setTimeout(() => given.abort(), timeoutMs);

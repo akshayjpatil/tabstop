@@ -242,7 +242,7 @@ below `--min-score`), `2` usage or runtime error.
 | `TABSTOP_OAUTH_ISSUER`, `TABSTOP_OAUTH_RESOURCE` | Accept OAuth access tokens from this authorization server, issued for this public URL (e.g. `https://tabstop.example.com/mcp`). Set both |
 | `TABSTOP_OAUTH_SCOPE`, `TABSTOP_OAUTH_JWKS_URL` | Optional: scopes a token must have; where the signing keys are, if the authorization server publishes no metadata |
 | `TABSTOP_OAUTH_AUDIENCE`, `TABSTOP_OAUTH_ADVERTISED_SCOPE`, `TABSTOP_OAUTH_AUTHORIZATION_SERVER` | For authorization servers such as Microsoft Entra that name things differently. [How](PUBLISHING.md#who-may-use-it) |
-| `TABSTOP_EGRESS_PROXY` | `http://host:port` of a tabstop egress proxy that every request for an audited page goes through, on a server with no route of its own. [`compose.egress.yaml`](compose.egress.yaml) sets this up |
+| `TABSTOP_EGRESS_PROXY` | `http://host:port` of a tabstop egress proxy that the HTTP server's requests for audited pages go through, on a server with no route of its own. It must be tabstop's (`dist/egress.js`): tabstop leaves the check of what a host name resolves to to it. The CLI and the stdio server do not use it. [`compose.egress.yaml`](compose.egress.yaml) sets this up |
 | `TABSTOP_ALLOW_UNAUTHENTICATED=1` | Let the HTTP server listen beyond this machine without authentication. It refuses to start otherwise |
 | `TABSTOP_REQUESTS_PER_MINUTE`, `TABSTOP_MAX_AUDITS_PER_CLIENT`, `TABSTOP_AUDITS_PER_DAY` | HTTP limits per client (60, 3 running or queued, 200). Off on loopback without authentication unless one is set |
 | `TABSTOP_TRUSTED_PROXY_HOPS` | How many proxies in front append to `X-Forwarded-For` (0). Set it behind a proxy, or all clients share one address |
@@ -317,7 +317,8 @@ read-only token: you get a warning, the result is in the job summary, and the ch
 outcome is unchanged. In matrix jobs, set `comment-id` to the matrix value so each job keeps
 its own comment.
 
-The token is handed to tabstop on standard input, not left in a process's environment.
+The action hands its token to tabstop on standard input and does not put it in the
+environment tabstop is started with. An `env` of your own that holds a token still does.
 `actions/checkout` still stores a token in `.git/config` unless you give it
 `persist-credentials: false`, which is worth doing when the pages under test are not yours.
 

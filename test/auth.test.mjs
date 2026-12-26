@@ -286,7 +286,8 @@ test("an audience and names of its own, as Microsoft Entra needs", async () => {
     assert.ok(auth.challenge({ message: "x" }).includes(`scope="${RESOURCE}/mcp.access"`));
   } finally { as.stop(); }
   const env = { TABSTOP_OAUTH_ISSUER: "https://login.example.com/t/v2.0", TABSTOP_OAUTH_RESOURCE: RESOURCE };
-  assert.equal(readAuthConfig({ ...env, TABSTOP_OAUTH_AUDIENCE: " abc " }).oauth.audience, "abc");
+  assert.equal(readAuthConfig({ ...env, TABSTOP_OAUTH_AUDIENCE: " abc ", TABSTOP_OAUTH_SCOPE: "mcp.access" }).oauth.audience, "abc");
+  assert.throws(() => readAuthConfig({ ...env, TABSTOP_OAUTH_AUDIENCE: "abc" }), /TABSTOP_OAUTH_SCOPE/);
   assert.throws(() => readAuthConfig({ TABSTOP_OAUTH_AUDIENCE: "abc" }), /needs both/);
   assert.throws(() => readAuthConfig({ ...env, TABSTOP_OAUTH_AUDIENCE: "a b" }), /one value/);
   assert.throws(() => readAuthConfig({ ...env, TABSTOP_OAUTH_AUTHORIZATION_SERVER: "http://login.example.com" }), /https/);
