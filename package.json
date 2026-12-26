@@ -41,6 +41,7 @@
     "./mcp": "./dist/mcp.js"
   },
   "files": [
+    "assets",
     "dist",
     "skills",
     "agents/tabstop.agent.md",

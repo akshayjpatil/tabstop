@@ -13,7 +13,8 @@ time; fields and limits change.
     `audit_storybook`: `readOnlyHint=false` (optional `click`/`press_keys`
     can activate page controls, so read-only is not promised),
     `destructiveHint=false` (nothing is deleted; press-keys runs in copies
-    that cannot send requests), `openWorldHint=true` (fetches arbitrary
+    of the page where nothing that pressing does can be sent, though loading
+    each copy repeats the page's own requests), `openWorldHint=true` (fetches arbitrary
     public URLs / loads page resources).
   - `list_standards`: read-only, non-destructive, closed-world (built-in data).
   - `suggest_fixes`: read-only (returns text, writes no file),

@@ -35,7 +35,7 @@ function smokeTest(dir) {
 // Stage outside the repo so the server cannot resolve modules from the dev checkout.
 const stage = mkdtempSync(join(tmpdir(), "tabstop-mcpb-"));
 try {
-  for (const f of ["manifest.json", "package.json", "package-lock.json", "dist", "skills", "README.md", "LICENSE"])
+  for (const f of ["manifest.json", "package.json", "package-lock.json", "dist", "assets", "skills", "README.md", "LICENSE"])
     cpSync(join(root, f), join(stage, f), { recursive: true });
   execFileSync("npm", ["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"],
     { cwd: stage, stdio: "inherit", shell: process.platform === "win32" });

@@ -65,7 +65,7 @@
             },
             {
               "description": "Audit HTML and fix safely",
-              "prompt": "Audit this HTML for accessibility, then apply only the safe deterministic fixes and tell me what still needs a human: <html><body><img src=\"team.jpg\"><div onclick=\"go()\">Go</div></body></html>",
+              "prompt": "Audit this HTML for accessibility in browser mode, then apply only the safe deterministic fixes and tell me what still needs a human: <html><body><img src=\"team.jpg\"><div onclick=\"go()\">Go</div></body></html>",
               "tools_triggered": "audit_html, suggest_fixes",
               "expected_behavior": "Reports missing lang/alt and non-keyboard control; suggest_fixes returns fixed source with TODO placeholders and never invents alt text."
             },

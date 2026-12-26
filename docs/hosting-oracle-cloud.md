@@ -11,6 +11,9 @@ Internet ──HTTPS──> Caddy (443, auto-TLS) ──> 127.0.0.1:8080 tabstop
 ```
 
 - One instance only (rate-limit counters are in memory).
+- Start with `docker compose -f compose.yaml -f compose.egress.yaml up --build -d`
+  (Compose 2.24 or later): the container with Chromium then has no route out, and
+  a second one reaches public addresses only. Keep the firewall rules below as well.
 - Container: `compose.yaml` as committed (cap-drop, read-only, mem/PID
   limits, loopback publish). Chromium is in the image; audits are untrusted
   input, so give the VM/container no cloud identity, no secrets, no mounts.
@@ -85,7 +88,7 @@ curl -s https://tabstop.example.com/health
 
 - Logs: container stdout only; never log tokens or submitted HTML. Rotate
   and keep ≤30 days (match `docs/privacy.md`).
-- Updates: pull, `docker compose up --build -d`, re-run verify steps.
+- Updates: pull, the same `docker compose ... up --build -d`, re-run verify steps.
   Tool changes at the same URL/auth: OpenAI rescans (request a rescan);
   metadata/skill changes need a new ZIP + review.
 - Abuse: tighten env limits first; if that fails, switch to OAuth
