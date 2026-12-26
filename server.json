@@ -4,14 +4,34 @@
   "title": "tabstop",
   "description": "Tabs through your page: keyboard tab-order evidence, WCAG 2.2 AA checks, safe fixes.",
   "version": "0.2.0",
-  "repository": { "url": "https://github.com/akshayjpatil/tabstop", "source": "github" },
+  "websiteUrl": "https://github.com/akshayjpatil/tabstop",
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/akshayjpatil/tabstop/main/assets/logo.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": [
+        "any"
+      ]
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/akshayjpatil/tabstop",
+    "source": "github"
+  },
   "packages": [
     {
       "registryType": "npm",
       "identifier": "tabstop",
       "version": "0.2.0",
-      "transport": { "type": "stdio" },
-      "packageArguments": [ { "type": "positional", "value": "mcp" } ]
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
     }
   ]
 }

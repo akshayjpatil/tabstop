@@ -70,6 +70,40 @@ export function checkManifests(root) {
     for (const p of server.packages ?? [])
       if (p.identifier !== pkg.name) problems.push(`server.json: package identifier "${p.identifier}" is not "${pkg.name}"`);
   }
+
+  // Directory readiness (MCP Registry, Claude, ChatGPT/Codex): listing fields
+  // the portals reject on, checked here so a submission does not bounce.
+  const iface = json["plugin.json"]?.extensions?.["com.openai"]?.interface;
+  const codexIface = json[".codex-plugin/plugin.json"]?.interface;
+  for (const [where, i] of [["plugin.json", iface], [".codex-plugin/plugin.json", codexIface]]) {
+    if (!i) { problems.push(`${where}: missing OpenAI interface`); continue; }
+    if (!i.displayName || i.displayName.length > 30) problems.push(`${where}: interface.displayName must be 1-30 characters`);
+    if (!i.shortDescription || i.shortDescription.length > 30) problems.push(`${where}: interface.shortDescription must be 1-30 characters for directory submission`);
+    if (!i.longDescription || i.longDescription.length > 4000) problems.push(`${where}: interface.longDescription must be 1-4000 characters`);
+    for (const k of ["developerName", "category", "websiteURL", "supportURL", "privacyPolicyURL", "termsOfServiceURL", "logo", "composerIcon"])
+      if (!i[k]) problems.push(`${where}: interface.${k} is required for directory submission`);
+    for (const k of ["websiteURL", "supportURL", "privacyPolicyURL", "termsOfServiceURL"])
+      if (i[k] && !String(i[k]).startsWith("https://")) problems.push(`${where}: interface.${k} must be https`);
+    const prompts = i.defaultPrompt ?? [];
+    if (!prompts.length || prompts.length > 3) problems.push(`${where}: interface.defaultPrompt must have 1-3 prompts`);
+    for (const p of prompts) if (p.length > 128 || p.includes("@")) problems.push(`${where}: starter prompt over 128 characters or contains @mention: ${p}`);
+  }
+  const review = json["plugin.json"]?.extensions?.["com.openai"]?.review;
+  if (review?.test_cases?.positive?.length !== 5) problems.push("plugin.json: review needs exactly 5 positive test cases");
+  if (review?.test_cases?.negative?.length !== 3) problems.push("plugin.json: review needs exactly 3 negative test cases");
+  const claude = json[".claude-plugin/plugin.json"];
+  for (const k of ["icon", "documentationUrl", "supportUrl", "privacyPolicyUrl", "termsOfServiceUrl"])
+    if (!claude?.[k]) problems.push(`.claude-plugin/plugin.json: ${k} is required for the Claude directory listing`);
+  if (server && !server.websiteUrl) problems.push("server.json: websiteUrl missing");
+  if (server && !(server.icons ?? []).length) problems.push("server.json: icons missing");
+  if (!(json["manifest.json"]?.privacy_policies ?? []).length) problems.push("manifest.json: privacy_policies missing");
+  // Tool annotations: every tool needs a title and explicit hint booleans.
+  const mcpSrc = read("src/mcp.ts");
+  if (!/readOnlyHint/.test(mcpSrc) || !/destructiveHint/.test(mcpSrc) || !/openWorldHint/.test(mcpSrc))
+    problems.push("src/mcp.ts: tools must carry readOnlyHint, destructiveHint and openWorldHint annotations");
+  const titles = [...mcpSrc.matchAll(/registerTool\(\s*["'`]([^"'`]+)["'`],\s*\{\s*title:/g)].map(m => m[1]);
+  for (const t of registered) if (!titles.includes(t)) problems.push(`src/mcp.ts: tool "${t}" has no title`);
+
   return problems;
 }
 

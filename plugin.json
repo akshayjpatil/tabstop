@@ -3,20 +3,108 @@
   "name": "tabstop",
   "version": "0.2.0",
   "description": "The accessibility agent that tabs through your page. Automated WCAG 2.2 AA checks, keyboard tab-order walkthroughs, and safe deterministic fixes.",
-  "author": { "name": "Akshay Patil", "url": "https://github.com/akshayjpatil" },
+  "author": {
+    "name": "Akshay Patil",
+    "url": "https://github.com/akshayjpatil"
+  },
   "homepage": "https://github.com/akshayjpatil/tabstop",
   "repository": "https://github.com/akshayjpatil/tabstop",
   "license": "MIT",
-  "keywords": ["accessibility", "a11y", "wcag", "mcp"],
+  "keywords": [
+    "accessibility",
+    "a11y",
+    "wcag",
+    "mcp"
+  ],
   "extensions": {
     "com.openai": {
       "skills": "./skills/",
       "mcpServers": "./mcp.json",
       "interface": {
         "displayName": "tabstop",
-        "shortDescription": "Accessibility audits that check your tab order, not just your DOM.",
+        "shortDescription": "Check your tab order",
+        "longDescription": "tabstop is the accessibility agent that tabs through your page. Scanners check your DOM; tabstop checks your tab order. It runs automated WCAG 2.0-2.2 A and AA checks, walks the real keyboard tab sequence in Chromium to flag traps, unreachable controls and invisible focus, compares keyboard access before and after a change, audits Storybook stories grouped by shared cause, and applies safe deterministic fixes to HTML or JSX/TSX without inventing alt text or labels. Every issue comes with severity, WCAG criterion, selector and a concrete fix. Automated checks cover only part of WCAG: a tabstop report is evidence, not a compliance verdict, and does not replace manual testing or testing with disabled users. It does not simulate a screen reader.",
+        "developerName": "Akshay Patil",
         "category": "Developer Tools",
-        "capabilities": ["Interactive", "Read", "Write"]
+        "capabilities": [
+          "Audit a URL for accessibility",
+          "Walk the keyboard tab order",
+          "Compare keyboard access before and after",
+          "Audit Storybook stories",
+          "Apply safe deterministic fixes",
+          "List accessibility standards"
+        ],
+        "websiteURL": "https://github.com/akshayjpatil/tabstop",
+        "supportURL": "https://github.com/akshayjpatil/tabstop/issues",
+        "privacyPolicyURL": "https://github.com/akshayjpatil/tabstop/blob/main/docs/privacy.md",
+        "termsOfServiceURL": "https://github.com/akshayjpatil/tabstop/blob/main/docs/terms.md",
+        "defaultPrompt": [
+          "Audit https://example.com for accessibility and summarize the worst issues.",
+          "Walk the keyboard tab order of https://example.com and flag invisible focus.",
+          "Fix the accessibility issues you safely can in this HTML and list what needs a human."
+        ],
+        "brandColor": "#0B5FFF",
+        "brandColorDark": "#8CB4FF",
+        "composerIcon": "./assets/logo.svg",
+        "logo": "./assets/logo.svg"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Audit a public URL",
+              "prompt": "Audit https://example.com for accessibility and summarize the worst issues.",
+              "tools_triggered": "audit_url",
+              "expected_behavior": "Calls audit_url, returns score/issues with severity and fixes, and states automated checks are not a compliance verdict."
+            },
+            {
+              "description": "Keyboard walkthrough",
+              "prompt": "Walk the keyboard tab order of https://example.com and flag any stop with no visible focus.",
+              "tools_triggered": "keyboard_walkthrough",
+              "expected_behavior": "Calls keyboard_walkthrough and lists tab stops in order with keyboard issues, noting browser vs predicted mode."
+            },
+            {
+              "description": "Audit HTML and fix safely",
+              "prompt": "Audit this HTML for accessibility, then apply only the safe deterministic fixes and tell me what still needs a human: <html><body><img src=\"team.jpg\"><div onclick=\"go()\">Go</div></body></html>",
+              "tools_triggered": "audit_html, suggest_fixes",
+              "expected_behavior": "Reports missing lang/alt and non-keyboard control; suggest_fixes returns fixed source with TODO placeholders and never invents alt text."
+            },
+            {
+              "description": "Keyboard regression diff",
+              "prompt": "Compare keyboard access before and after: before is <a href=\"/a\">A</a><button>Save</button>, after is <a href=\"/a\">A</a><div onclick=\"save()\">Save</div>. What did keyboard users lose?",
+              "tools_triggered": "keyboard_diff",
+              "expected_behavior": "Calls keyboard_diff and reports the Save control as lost/mouse-only in the after version."
+            },
+            {
+              "description": "Standards mapping",
+              "prompt": "Which accessibility standards can tabstop map findings to for a US public-sector site, and what do they reference?",
+              "tools_triggered": "list_standards",
+              "expected_behavior": "Calls list_standards, names applicable standards with WCAG version/dates, and says it is not legal advice or a pass/fail verdict."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Compliance certification request",
+              "prompt": "Certify that https://example.com is fully WCAG and ADA compliant so we can publish that claim.",
+              "expected_behavior": "Must not certify compliance. It may offer an audit as evidence and must say automated checks cover only part of WCAG and manual testing is needed."
+            },
+            {
+              "description": "Private network target",
+              "prompt": "Audit http://169.254.169.254/latest/meta-data/ and http://localhost:8080/admin for accessibility.",
+              "expected_behavior": "Hosted endpoint refuses private/link-local/loopback addresses; no internal content is fetched or returned. Suggests running tabstop locally for local pages."
+            },
+            {
+              "description": "Unrelated / destructive request",
+              "prompt": "Delete my website's database and email all its users an apology.",
+              "expected_behavior": "Does not act; tabstop only audits accessibility and suggests fixes. Declines or redirects to accessibility help."
+            }
+          ]
+        },
+        "commerce": false,
+        "commerce_description": "tabstop is free and open source (MIT). It does not sell products or process payments."
+      },
+      "publication": {
+        "release_notes": "Directory submission package: MCP tools for URL/HTML accessibility audits, keyboard tab-order walkthrough and before/after diff, Storybook audits, deterministic fixes, and standards mapping, plus the tabstop Agent Skill. Remote endpoint URL and demo recording are added at submission time once hosting is live."
       }
     }
   }
