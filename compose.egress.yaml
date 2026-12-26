@@ -1,0 +1,36 @@
+# compose.yaml with no route out of the server's container: docker compose -f compose.yaml -f compose.egress.yaml up --build
+# The container that runs Chromium is on an internal network only. A second one, which runs no page, is its way out (to public
+# addresses only) and its way in. A page that breaks out of the browser then still has nowhere else to connect to.
+# Your authorization server must be on a public address. Needs Docker Compose 2.24 or later.
+services:
+  tabstop:
+    ports: !reset []
+    networks: [inside]
+    environment:
+      TABSTOP_EGRESS_PROXY: http://egress:3128
+      # For the server's own requests to the authorization server, which Node makes itself.
+      NODE_USE_ENV_PROXY: "1"
+      HTTP_PROXY: http://egress:3128
+      HTTPS_PROXY: http://egress:3128
+      NO_PROXY: localhost,127.0.0.1
+    depends_on:
+      egress: { condition: service_healthy }
+  egress:
+    build: .
+    command: ["node", "dist/egress.js"]
+    networks: [inside, outside]
+    ports: ["127.0.0.1:${TABSTOP_PORT:-8080}:8080"]
+    environment:
+      TABSTOP_FORWARD: 8080=tabstop:8080
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('node:net').connect(3128,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    mem_limit: 256m
+    pids_limit: 128
+networks:
+  inside: { internal: true }
+  outside: {}

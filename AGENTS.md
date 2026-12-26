@@ -163,8 +163,8 @@ node dist/cli.js audit https://example.com --json
    Marketplace, GitHub MCP Registry, Docker MCP Catalog, Cline.
 4. Public HTTPS remote MCP host (Dockerfile ready) — unlocks ChatGPT,
    Perplexity, reviewers. Sign-in and limits are in place; client registration is
-   up to the authorization server. Entra ID v2 tokens (audience is the client ID)
-   are not supported yet.
+   up to the authorization server. Entra ID v2 tokens need `TABSTOP_OAUTH_AUDIENCE`
+   and have not been tried against a real tenant.
 5. Screen readers: try `announce` on real pages with each reader. JAWS is not
    supported.
 6. PR fix automation (audit → fix branch → tests → PR), hosted tier.

@@ -1,5 +1,6 @@
 // The pull request comment of the GitHub Action: what it says, which comment is ours, and the few
 // REST calls it takes. Page text is untrusted, and a comment can notify people and link issues.
+import { readFileSync } from "node:fs";
 import { diffFailures, FAIL_KINDS, toDiffMarkdown } from "../dist/diff.js";
 import { code, inline } from "../dist/report.js";
 
@@ -10,8 +11,10 @@ const MAX_PAGES_LISTED = 50, MAX_EXAMPLES = 5;
 
 /** Takes the token out of the environment, so that no browser or other child process inherits it. A job
  *  that also exports it under another name has that removed too. */
-export function takeToken(env) {
-  const token = (env.INPUT_GITHUB_TOKEN ?? "").trim();
+export function takeToken(env, stdin = () => readFileSync(0, "utf8")) {
+  // The action passes it on standard input: what a process is started with stays readable in /proc for as long as it runs.
+  const token = ((env.TABSTOP_TOKEN_STDIN ? stdin() : env.INPUT_GITHUB_TOKEN) ?? "").trim();
+  delete env.TABSTOP_TOKEN_STDIN;
   delete env.INPUT_GITHUB_TOKEN;
   if (token) for (const [name, value] of Object.entries(env)) if (value.includes(token)) delete env[name];
   return token;

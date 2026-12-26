@@ -67,4 +67,5 @@ runs:
         INPUT_GITHUB_TOKEN: ${{ inputs.comment != 'false' && inputs.github-token || '' }}
       run: |
         export TABSTOP_CHROMIUM_PATH="${TABSTOP_CHROMIUM_PATH:-$(command -v google-chrome || true)}"
-        node "$ACTION_PATH/scripts/action.mjs"
+        # exec, so that no shell stays behind holding the token in its environment, and node is started without it.
+        exec env -u INPUT_GITHUB_TOKEN TABSTOP_TOKEN_STDIN=1 node "$ACTION_PATH/scripts/action.mjs" <<<"$INPUT_GITHUB_TOKEN"

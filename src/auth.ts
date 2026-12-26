@@ -5,7 +5,13 @@ import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { createRemoteJWKSet, customFetch, errors, jwtVerify, type JWTPayload } from "jose";
 
-export interface OAuthConfig { issuer: string; resource: string; jwksUrl?: string; scopes: string[] }
+export interface OAuthConfig {
+  issuer: string; resource: string; jwksUrl?: string; scopes: string[];
+  /** What tokens carry in `aud`, for authorization servers that do not put the resource URL there. */
+  audience?: string;
+  /** What clients are told, where that differs from what tokens are checked against. */
+  authorizationServer?: string; advertisedScopes?: string[];
+}
 export interface AuthConfig { tokens: { name: string; hash: Buffer }[]; oauth?: OAuthConfig }
 
 /** A refused request. The message is sent to the client, so it never repeats anything from the token. */
@@ -63,17 +69,24 @@ function parseTokens(value: string): AuthConfig["tokens"] {
 export function readAuthConfig(env: NodeJS.ProcessEnv): AuthConfig | null {
   const get = (name: string) => env[name]?.trim() || undefined;
   const issuer = get("TABSTOP_OAUTH_ISSUER"), resource = get("TABSTOP_OAUTH_RESOURCE"), jwksUrl = get("TABSTOP_OAUTH_JWKS_URL"), scope = get("TABSTOP_OAUTH_SCOPE"), tokens = get("TABSTOP_ACCESS_TOKENS");
+  const audience = get("TABSTOP_OAUTH_AUDIENCE"), authorizationServer = get("TABSTOP_OAUTH_AUTHORIZATION_SERVER"), advertised = get("TABSTOP_OAUTH_ADVERTISED_SCOPE");
   let oauth: OAuthConfig | undefined;
-  if (issuer || resource || jwksUrl || scope) {
+  if (issuer || resource || jwksUrl || scope || audience || authorizationServer || advertised) {
     if (!issuer || !resource) throw new Error("OAuth needs both TABSTOP_OAUTH_ISSUER (your authorization server) and TABSTOP_OAUTH_RESOURCE (the public URL of this server, e.g. https://tabstop.example.com/mcp).");
     if (secureUrl("TABSTOP_OAUTH_ISSUER", issuer).search) throw new Error("TABSTOP_OAUTH_ISSUER must not contain a query string.");
     const url = secureUrl("TABSTOP_OAUTH_RESOURCE", resource);
     if (url.search) throw new Error("TABSTOP_OAUTH_RESOURCE must not contain a query string.");
     if (jwksUrl) secureUrl("TABSTOP_OAUTH_JWKS_URL", jwksUrl);
-    const scopes = scope?.split(/\s+/) ?? [];
-    if (scopes.some(s => !/^[\x21\x23-\x5b\x5d-\x7e]+$/.test(s))) throw new Error("TABSTOP_OAUTH_SCOPE must be scope names separated by spaces.");
+    const scopeList = (name: string, value?: string) => {
+      const list = value?.split(/\s+/) ?? [];
+      if (list.some(s => !/^[\x21\x23-\x5b\x5d-\x7e]+$/.test(s))) throw new Error(`${name} must be scope names separated by spaces.`);
+      return list;
+    };
+    const scopes = scopeList("TABSTOP_OAUTH_SCOPE", scope);
+    if (audience && /\s/.test(audience)) throw new Error("TABSTOP_OAUTH_AUDIENCE must be one value, without spaces.");
+    if (authorizationServer && secureUrl("TABSTOP_OAUTH_AUTHORIZATION_SERVER", authorizationServer).search) throw new Error("TABSTOP_OAUTH_AUTHORIZATION_SERVER must not contain a query string.");
     // The issuer is compared as text, as the specifications require, so it is kept exactly as given.
-    oauth = { issuer, resource: url.href.replace(/\/$/, ""), jwksUrl, scopes };
+    oauth = { issuer, resource: url.href.replace(/\/$/, ""), jwksUrl, scopes, audience, authorizationServer, advertisedScopes: advertised ? scopeList("TABSTOP_OAUTH_ADVERTISED_SCOPE", advertised) : undefined };
   }
   return oauth || tokens ? { oauth, tokens: tokens ? parseTokens(tokens) : [] } : null;
 }
@@ -165,16 +178,18 @@ export class Auth {
   metadata(path: string): object | null {
     const { oauth } = this.#config;
     if (!oauth || (path !== WELL_KNOWN && path !== new URL(this.#metadataUrl!).pathname)) return null;
-    return { resource: oauth.resource, authorization_servers: [oauth.issuer], bearer_methods_supported: ["header"], resource_name: "tabstop",
-      ...(oauth.scopes.length ? { scopes_supported: oauth.scopes } : {}) };
+    const scopes = oauth.advertisedScopes ?? oauth.scopes;
+    return { resource: oauth.resource, authorization_servers: [oauth.authorizationServer ?? oauth.issuer], bearer_methods_supported: ["header"], resource_name: "tabstop",
+      ...(scopes.length ? { scopes_supported: scopes } : {}) };
   }
 
   /** The WWW-Authenticate header for a refusal. */
   challenge(e: AuthError): string {
     const { oauth } = this.#config;
+    const scopes = oauth?.advertisedScopes ?? oauth?.scopes;
     const params = [
       ...(e.code ? [`error="${e.code}"`, `error_description="${e.message}"`] : []),
-      ...(oauth?.scopes.length ? [`scope="${oauth.scopes.join(" ")}"`] : []),
+      ...(scopes?.length ? [`scope="${scopes.join(" ")}"`] : []),
       ...(oauth ? [`resource_metadata="${this.#metadataUrl}"`] : []),
     ];
     return `Bearer${params.length ? ` ${params.join(", ")}` : ""}`;
@@ -201,11 +216,11 @@ export class Auth {
     return this.#verify(token, this.#config.oauth);
   }
 
-  async #verify(token: string, { issuer, resource, scopes }: OAuthConfig): Promise<string> {
+  async #verify(token: string, { issuer, resource, scopes, audience }: OAuthConfig): Promise<string> {
     let claims: JWTPayload;
     try {
       // Clients write a resource without a path both with and without its slash.
-      ({ payload: claims } = await jwtVerify(token, await this.#keys!(), { algorithms: ALGORITHMS, issuer, audience: [resource, `${resource}/`], requiredClaims: ["exp", "sub"], clockTolerance: CLOCK_SKEW_S }));
+      ({ payload: claims } = await jwtVerify(token, await this.#keys!(), { algorithms: ALGORITHMS, issuer, audience: audience ?? [resource, `${resource}/`], requiredClaims: ["exp", "sub"], clockTolerance: CLOCK_SKEW_S }));
     } catch (e) {
       if (e instanceof Unavailable) throw new AuthError(503, "Access tokens cannot be checked right now. Try again shortly.");
       const claim = e instanceof errors.JWTClaimValidationFailed ? e.claim : "";

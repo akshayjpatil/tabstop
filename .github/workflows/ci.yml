@@ -70,8 +70,20 @@ jobs:
           test "$(status)" = 401
           test "$(status -H 'authorization: Bearer wrong')" = 401
           test "$(status -H "authorization: Bearer $token")" = 200
+      - name: Behind the egress proxy, the server audits public pages and has no route of its own
+        run: |
+          both="-f compose.yaml -f compose.egress.yaml"
+          docker compose down
+          docker compose $both up --build --detach --wait --wait-timeout 90
+          curl --fail-with-body --silent --show-error --max-time 120 http://127.0.0.1:8080/mcp \
+            -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"audit_url","arguments":{"url":"https://example.com/","mode":"browser","format":"json"}}}' | tee egress.json
+          jq -e '.result.isError != true and (.result.content[0].text | fromjson | .mode == "browser")' egress.json
+          docker compose $both exec -T tabstop node -e "
+            require('node:net').connect({ host: '1.1.1.1', port: 443, timeout: 5000 })
+              .on('connect', () => process.exit(1)).on('timeout', () => process.exit(0)).on('error', () => process.exit(0));"
       - if: failure()
-        run: docker compose logs; docker logs tabstop-auth
+        run: docker compose logs; docker compose -f compose.yaml -f compose.egress.yaml logs; docker logs tabstop-auth
   browser:
     runs-on: ubuntu-latest
     steps:

@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { Auth, AuthError, readAuthConfig, RETRY_S } from "./auth.js";
+import { egressProxy } from "./net.js";
 import { diffFailures, toDiffMarkdown } from "./diff.js";
 import { VERSION } from "./engine.js";
 import { BusyError, runInProcess, isolatedRunner, type RunJob } from "./jobs.js";
@@ -346,6 +347,8 @@ export async function startMcp(mode: "stdio" | "http", port = envInt("PORT", 808
   // Host checks stop DNS rebinding from web pages. A public server can sit behind any domain, so they are
   // opt-in there; one bound to loopback defaults to loopback names, the same convention as the MCP SDK.
   const boundToLoopback = ["localhost", "127.0.0.1", "::1"].includes(bind);
+  // Read now, so that a mistake in it stops the server instead of failing every audit.
+  if (egressProxy() && allowPrivateNetwork) throw new Error("TABSTOP_EGRESS_PROXY reaches public addresses only, so it cannot be used with TABSTOP_ALLOW_PRIVATE_NETWORK=1.");
   const config = readAuthConfig(process.env), auth = config && new Auth(config);
   const allowedHosts = names.length || boundToLoopback ? [...names, ...(auth?.host ? [auth.host] : []), ...LOOPBACK_NAMES] : null;
   // Other machines get in without signing in only when that was asked for in so many words.

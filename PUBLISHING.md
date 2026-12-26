@@ -123,10 +123,37 @@ In the authorization server, register that resource URL as an API (also called a
 audience or a resource). Access tokens must be JWTs signed with a public-key
 algorithm (RSA, ECDSA or EdDSA), with that URL in `aud` and with `sub` and `exp`.
 Opaque tokens are not supported. A server that can only put its own identifier in
-`aud`, as Microsoft Entra does in its v2.0 tokens, does not work directly. MCP
+`aud` needs `TABSTOP_OAUTH_AUDIENCE` (below). MCP
 clients also need a way to register: client ID metadata documents, dynamic
 registration, or a client ID you give them. That is a feature of the authorization
 server, not of tabstop.
+
+Three more settings are for authorization servers that do not name things the way
+the specification expects:
+
+- `TABSTOP_OAUTH_AUDIENCE`: the value tokens carry in `aud`, instead of the
+  resource URL. Name only an identifier that stands for this server alone.
+- `TABSTOP_OAUTH_ADVERTISED_SCOPE`: the scopes clients are told to ask for, where
+  tokens name them differently. `TABSTOP_OAUTH_SCOPE` is still what tokens are checked for.
+- `TABSTOP_OAUTH_AUTHORIZATION_SERVER`: the authorization server clients are told
+  about, where that is not the tokens' issuer.
+
+**Microsoft Entra** (v2.0 tokens) needs the first two. Register an application for
+this server, set its Application ID URI to the resource URL, expose a scope such as
+`mcp.access`, and set `requestedAccessTokenVersion` to 2. Then:
+
+```bash
+TABSTOP_OAUTH_ISSUER=https://login.microsoftonline.com/<tenant-id>/v2.0
+TABSTOP_OAUTH_RESOURCE=https://tabstop.example.com/mcp
+TABSTOP_OAUTH_AUDIENCE=<the application's client ID>
+TABSTOP_OAUTH_SCOPE=mcp.access
+TABSTOP_OAUTH_ADVERTISED_SCOPE=https://tabstop.example.com/mcp/mcp.access
+```
+
+Name one tenant: the multi-tenant issuers do not match any token. This follows
+Microsoft's documentation and has not been tried against a real tenant. If a client
+cannot sign in, check the authorization server Microsoft's current MCP guide names,
+and set `TABSTOP_OAUTH_AUTHORIZATION_SERVER` to it.
 
 If the authorization server cannot be reached, requests get a 503 once the cached
 keys are 10 minutes old. A new signing key is accepted within 30 seconds. A revoked
@@ -196,6 +223,20 @@ Refuse everything else, for IPv4 and IPv6:
   `169.254.0.0/16`, `fe80::/10`. On AWS also require IMDSv2 with a hop limit of 1,
 - `168.63.129.16` on Azure,
 - the host's own addresses, including its public one, and other containers.
+
+`compose.egress.yaml` does the main part of this without firewall rules:
+
+```bash
+docker compose -f compose.yaml -f compose.egress.yaml up --build --detach
+```
+
+The server's container, where Chromium runs, gets no route out. A second container
+that runs no page forwards requests to it, and is its only way out, to public
+addresses on any port. The authorization server must be on a public address. It does
+not replace your platform's rules: the Docker host may still be reachable on the
+internal network's gateway address, and the second container does not know the
+host's public address. The server's `TABSTOP_EGRESS_PROXY` and `dist/egress.js` work
+without Compose too.
 
 On a Docker host, rules for the container's forwarded traffic go in the `DOCKER-USER`
 chain; traffic to the host itself passes `INPUT` instead, so it needs rules in both.

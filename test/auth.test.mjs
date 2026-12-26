@@ -272,3 +272,23 @@ test("start-up: refuses to face other machines without authentication", async ()
     assert.ok(!s.text().includes(token));
   } finally { s.stop(); }
 });
+
+test("an audience and names of its own, as Microsoft Entra needs", async () => {
+  const as = await authorizationServer();
+  try {
+    const auth = oauth(as, { audience: "1111-client-id", scopes: ["mcp.access"], advertisedScopes: [`${RESOURCE}/mcp.access`], authorizationServer: "https://login.example.com/t/oauth21" });
+    const bearer = async claims => [`Bearer ${await new SignJWT({ scp: "mcp.access", ...claims }).setProtectedHeader({ alg: "RS256", kid: "k1" }).setIssuer(as.issuer).setSubject("u").setAudience(claims.aud ?? "1111-client-id").setExpirationTime("5m").sign(as.keys[0].privateKey)}`];
+    assert.match(await auth.authenticate(await bearer({})), / u$/);
+    await assert.rejects(auth.authenticate(await bearer({ aud: RESOURCE })), /not issued for this server/);
+    await assert.rejects(auth.authenticate(await bearer({ scp: `${RESOURCE}/mcp.access` })), /required scope/);
+    const metadata = auth.metadata("/.well-known/oauth-protected-resource");
+    assert.deepEqual([metadata.resource, metadata.authorization_servers, metadata.scopes_supported], [RESOURCE, ["https://login.example.com/t/oauth21"], [`${RESOURCE}/mcp.access`]]);
+    assert.ok(auth.challenge({ message: "x" }).includes(`scope="${RESOURCE}/mcp.access"`));
+  } finally { as.stop(); }
+  const env = { TABSTOP_OAUTH_ISSUER: "https://login.example.com/t/v2.0", TABSTOP_OAUTH_RESOURCE: RESOURCE };
+  assert.equal(readAuthConfig({ ...env, TABSTOP_OAUTH_AUDIENCE: " abc " }).oauth.audience, "abc");
+  assert.throws(() => readAuthConfig({ TABSTOP_OAUTH_AUDIENCE: "abc" }), /needs both/);
+  assert.throws(() => readAuthConfig({ ...env, TABSTOP_OAUTH_AUDIENCE: "a b" }), /one value/);
+  assert.throws(() => readAuthConfig({ ...env, TABSTOP_OAUTH_AUTHORIZATION_SERVER: "http://login.example.com" }), /https/);
+  assert.throws(() => readAuthConfig({ ...env, TABSTOP_OAUTH_ADVERTISED_SCOPE: 'a"b' }), /scope names/);
+});

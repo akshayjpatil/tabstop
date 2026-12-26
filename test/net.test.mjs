@@ -4,7 +4,9 @@ import http from "node:http";
 import net from "node:net";
 import { once } from "node:events";
 import { gzipSync } from "node:zlib";
-import { createNetwork, fetchPage, isOwnAddress, isPublicAddress, startGuardProxy } from "../dist/net.js";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { createNetwork, egressProxy, fetchPage, isOwnAddress, isPublicAddress, startGuardProxy } from "../dist/net.js";
 
 const servers = [];
 async function serve(handler, host = "127.0.0.1") {
@@ -187,4 +189,68 @@ test("guard proxy survives junk, resets and dead upstreams; close drops open soc
   const closed = once(c, "close");
   await p.close(); await closed; await p.close();
   dead.close(); await new Promise(r => hold.close(r));
+});
+
+test("through an upstream proxy: HTTP and CONNECT go by way of it, its refusals stay refusals, and no other route is taken", async () => {
+  const site = http.createServer((q, r) => r.end(`<title>${q.headers.host}</title>`)).listen(0, "127.0.0.1");
+  await once(site, "listening");
+  const port = site.address().port, asked = [];
+  // The upstream one alone can resolve these names, so an answer proves the way through it was taken.
+  const upstream = await createNetwork({ isAllowed: ip => ip === "127.0.0.1", lookup: async h => { asked.push(h); return [{ address: h === "good.test" ? "127.0.0.1" : "10.0.0.1", family: 4 }]; } }).startGuardProxy();
+  const inner = createNetwork({ upstream: upstream.url, lookup: async () => { throw new Error("looked up here"); } });
+  const guarded = { allowPrivateNetwork: false };
+  const gate = await inner.startGuardProxy();
+  try {
+    assert.match((await inner.fetchPage(`http://good.test:${port}/`, guarded)).html, /good\.test/);
+    await assert.rejects(inner.fetchPage(`http://bad.test:${port}/`, guarded), /not a public address/);
+    await assert.rejects(inner.fetchPage(`https://bad.test:${port}/`, guarded), /not a public address/);
+    await assert.rejects(inner.fetchPage(`http://10.1.2.3/`, guarded), /not a public address/);
+
+    const through = path => new Promise((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port: new URL(gate.url).port, path }, r => { let body = ""; r.on("data", c => body += c); r.on("end", () => resolve([r.statusCode, body])); }).on("error", reject);
+    });
+    assert.equal((await through(`http://good.test:${port}/`))[0], 200);
+    assert.equal((await through(`http://bad.test:${port}/`))[0], 403);
+    const connect = authority => new Promise((resolve, reject) => {
+      http.request({ host: "127.0.0.1", port: new URL(gate.url).port, method: "CONNECT", path: authority }).on("connect", (r, socket) => {
+        if (r.statusCode !== 200) { socket.destroy(); return resolve([r.statusCode]); }
+        let body = ""; socket.on("data", c => body += c); socket.on("end", () => resolve([200, body]));
+        socket.write(`GET / HTTP/1.1\r\nHost: ${authority}\r\nConnection: close\r\n\r\n`);
+      }).on("error", reject).end();
+    });
+    assert.match((await connect(`good.test:${port}`))[1], /<title>good\.test/);
+    assert.equal((await connect(`bad.test:${port}`))[0], 403);
+    assert.ok(asked.includes("good.test"));
+    await gate.cut();
+    await assert.rejects(through(`http://good.test:${port}/`));
+  } finally {
+    await gate.close(); await upstream.close(); site.close();
+  }
+});
+
+test("the egress proxy setting is a plain http address", () => {
+  assert.deepEqual(egressProxy("http://egress:3128"), { host: "egress", port: 3128 });
+  assert.equal(egressProxy(""), undefined);
+  for (const bad of ["egress:3128", "https://egress:3128", "http://user:pw@egress:3128", "http://egress:3128/path"]) assert.throws(() => egressProxy(bad), /TABSTOP_EGRESS_PROXY/, bad);
+});
+
+test("egress.js refuses private addresses and forwards the way in", async () => {
+  const site = http.createServer((q, r) => r.end("inside")).listen(0, "127.0.0.1");
+  await once(site, "listening");
+  const free = async () => { const s = net.createServer().listen(0, "127.0.0.1"); await once(s, "listening"); const p = s.address().port; s.close(); return p; };
+  const proxy = await free(), inward = await free();
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../dist/egress.js", import.meta.url))], {
+    env: { ...process.env, TABSTOP_EGRESS_HOST: "127.0.0.1", TABSTOP_EGRESS_PORT: String(proxy), TABSTOP_FORWARD: `${inward}=127.0.0.1:${site.address().port}`, TABSTOP_EGRESS_PROXY: "http://nowhere:1" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  try {
+    await once(child.stderr, "data");
+    let body;
+    for (let i = 0; i < 100 && body === undefined; i++) body = await fetch(`http://127.0.0.1:${inward}/`).then(r => r.text(), () => new Promise(r => setTimeout(r, 50)));
+    assert.equal(body, "inside");
+    const status = await new Promise((resolve, reject) => http.get({ host: "127.0.0.1", port: proxy, path: `http://127.0.0.1:${site.address().port}/` }, r => { r.resume(); resolve(r.statusCode); }).on("error", reject));
+    assert.equal(status, 403);
+  } finally {
+    child.kill(); site.close();
+  }
 });

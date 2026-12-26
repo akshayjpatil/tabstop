@@ -178,6 +178,24 @@ test("the token leaves the environment, under every name", () => {
   assert.deepEqual(none, { PATH: "/bin" });
 });
 
+test("the action hands the token over on standard input, leaving it in no process's start-up environment", async () => {
+  const given = { TABSTOP_TOKEN_STDIN: "1", PATH: "/bin" };
+  assert.equal(takeToken(given, () => `${TOKEN}\n`), TOKEN);
+  assert.deepEqual(given, { PATH: "/bin" });
+
+  // The last command of the action's step, with a stand-in for node that shows what it was given.
+  const step = (await readFile(join(cwd, "action.yml"), "utf8")).split("\n").map(l => l.trim()).find(l => l.startsWith("exec env"));
+  const dir = await mkdtemp(join(tmpdir(), "tabstop-"));
+  try {
+    await writeFile(join(dir, "node"), '#!/bin/sh\necho "stdin=$(cat)"\n[ -r /proc/$$/environ ] && tr "\\0" "\\n" < /proc/$$/environ || env\necho "parent=$PPID"\n');
+    await chmod(join(dir, "node"), 0o755);
+    const out = await new Promise((done, fail) => execFile("bash", ["-c", `echo "shell=$PPID"; ${step}`], { env: { PATH: `${dir}:${process.env.PATH}`, ACTION_PATH: cwd, INPUT_GITHUB_TOKEN: TOKEN } }, (e, stdout) => (e ? fail(e) : done(stdout))));
+    assert.ok(out.includes(`stdin=${TOKEN}\n`), out);
+    assert.equal(out.split(TOKEN).length, 2, "the token is nowhere in the environment");
+    assert.equal(/shell=(\d+)/.exec(out)[1], /parent=(\d+)/.exec(out)[1], "no shell is left in between");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 // ---------------------------------------------------------------- what the comment says
 
 const stop = (name, extra = {}) => ({ tag: "a", role: "link", name, selector: `#${name}`, tabindex: null, focusVisible: true, ...extra });

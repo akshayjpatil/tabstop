@@ -7,6 +7,7 @@ import https from "node:https";
 import net, { type LookupFunction, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 import { pipeline, type Duplex, type Readable } from "node:stream";
+import tls from "node:tls";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { VERSION } from "./engine.js";
 
@@ -17,9 +18,22 @@ interface NetworkDeps {
   isAllowed?: (ip: string) => boolean;
   timeoutMs?: number;
   maxBytes?: number;
+  /** Another tabstop egress proxy that every guarded connection goes through, for a server with no route of its own. */
+  upstream?: string;
 }
 class BlockedError extends Error {
   constructor(host: string) { super(`Blocked: ${host} is not a public address. This server only audits public websites.`); }
+}
+
+/** TABSTOP_EGRESS_PROXY as an address, or undefined when unset. Throws when it is not a plain http://host:port. */
+export function egressProxy(value = process.env.TABSTOP_EGRESS_PROXY): { host: string; port: number } | undefined {
+  if (!value?.trim()) return undefined;
+  let url: URL | undefined;
+  try { url = new URL(value.trim()); } catch { /* reported below */ }
+  if (!url || url.protocol !== "http:" || !url.hostname || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+    throw new Error("TABSTOP_EGRESS_PROXY must be http://host:port, without a path or credentials.");
+  }
+  return { host: url.hostname.replace(/^\[|\]$/g, ""), port: Number(url.port || 80) };
 }
 
 const MAX_REDIRECTS = 10;
@@ -92,6 +106,22 @@ export function createNetwork(deps: NetworkDeps = {}) {
   const timeoutMs = deps.timeoutMs ?? 20_000;
   const maxBytes = deps.maxBytes ?? 10 * 1024 * 1024;
 
+  /** A connection to `authority` (host:port) made by the upstream proxy, which applies the address policy. */
+  function tunnel(via: { host: string; port: number }, authority: string, signal: AbortSignal): Promise<Socket> {
+    return new Promise((resolve, reject) => {
+      http.request({ ...via, method: "CONNECT", path: authority, headers: { host: authority }, agent: false, signal })
+        .on("connect", (res, socket, head) => {
+          if (res.statusCode !== 200) {
+            socket.destroy();
+            return reject(res.statusCode === 403 ? new BlockedError(authority.replace(/:\d+$/, "")) : Object.assign(new Error(`the egress proxy answered ${res.statusCode}`), { code: "EGRESS" }));
+          }
+          if (head.length) socket.unshift(head);
+          resolve(socket);
+        })
+        .on("error", reject).end();
+    });
+  }
+
   /** Connection options that can only reach allowed addresses. Throws for blocked IP literals,
    *  because Node skips the lookup function for those. */
   function guard(urlHost: string): { lookup: LookupFunction } {
@@ -109,15 +139,27 @@ export function createNetwork(deps: NetworkDeps = {}) {
     };
   }
 
-  function get(url: URL, guarded: boolean, signal: AbortSignal): Promise<http.IncomingMessage> {
+  async function get(url: URL, guarded: boolean, signal: AbortSignal): Promise<http.IncomingMessage> {
     const lib = url.protocol === "https:" ? https : http;
+    const headers = { "user-agent": `tabstop/${VERSION}`, accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8", "accept-encoding": "gzip, deflate, br" };
+    const via = guarded ? egressProxy(deps.upstream ?? "") : undefined;
+    // A fresh agent, not the global one: that may be set to use an environment proxy, which would connect for us unguarded.
+    let options: http.RequestOptions = guarded ? { ...guard(url.hostname), agent: new lib.Agent() } : {};
+    if (via && url.protocol === "https:") {
+      const socket = await tunnel(via, `${url.hostname}:${url.port || 443}`, signal);
+      const name = url.hostname.replace(/^\[|\]$/g, "");
+      // No agent, so that this connection is the one used.
+      options = { createConnection: () => tls.connect({ socket, host: name, servername: net.isIP(name) ? "" : name }) };
+    }
     return new Promise((resolve, reject) => {
-      lib.get(url, {
-        signal,
-        // A fresh agent, not the global one: that may be set to use an environment proxy, which would connect for us unguarded.
-        ...(guarded ? { ...guard(url.hostname), agent: new lib.Agent() } : {}),
-        headers: { "user-agent": `tabstop/${VERSION}`, accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8", "accept-encoding": "gzip, deflate, br" },
-      }, resolve).on("error", reject);
+      const done = (res: http.IncomingMessage) => {
+        if (via && res.statusCode === 403 && res.headers["x-tabstop-blocked"]) { res.destroy(); reject(new BlockedError(url.hostname)); }
+        else resolve(res);
+      };
+      const request = via && url.protocol === "http:"
+        ? http.get({ ...via, path: url.href, signal, agent: new http.Agent(), headers: { ...headers, host: url.host } }, done)
+        : lib.get(url, { signal, ...options, headers }, done);
+      request.on("error", reject);
     });
   }
 
@@ -170,7 +212,8 @@ export function createNetwork(deps: NetworkDeps = {}) {
 
   const startGuardProxy = (): Promise<Gate> => startGate({ guarded: true });
 
-  async function startGate({ guarded }: { guarded: boolean }): Promise<Gate> {
+  async function startGate({ guarded, host: bind = "127.0.0.1", port: listenPort = 0 }: GateOptions): Promise<Gate> {
+    const via = guarded ? egressProxy(deps.upstream ?? "") : undefined;
     const guardFor = (host: string) => (guarded ? guard(host) : {});
     let isCut = false;
     const sockets = new Set<Duplex>();
@@ -186,13 +229,13 @@ export function createNetwork(deps: NetworkDeps = {}) {
       try {
         const url = new URL(req.url ?? "");
         if (url.protocol !== "http:") return fail(400, "Only http: requests are proxied this way.");
-        const up = http.request(url, {
-          method: req.method, headers: { ...endToEnd(req.headers), host: url.host },
-          ...guardFor(url.hostname), agent: false, timeout: timeoutMs,
-        }, upRes => {
+        const checked = guardFor(url.hostname); // throws for a blocked IP literal, with or without an upstream proxy
+        const sent = { method: req.method, headers: { ...endToEnd(req.headers), host: url.host }, agent: false as const, timeout: timeoutMs };
+        const answer = (upRes: http.IncomingMessage) => {
           try { res.writeHead(upRes.statusCode ?? 502, endToEnd(upRes.headers)); } catch { upRes.destroy(); return fail(502, "Bad upstream response"); }
           pipeline(upRes, res, () => {});
-        });
+        };
+        const up = via ? http.request({ ...sent, ...via, path: url.href }, answer) : http.request(url, { ...sent, ...checked }, answer);
         up.on("timeout", () => up.destroy(new Error("Upstream timed out")));
         up.on("error", e => fail(statusFor(e), e.message));
         res.on("close", () => up.destroy());
@@ -207,23 +250,33 @@ export function createNetwork(deps: NetworkDeps = {}) {
       try {
         if (!/^(\[[^\]]+\]|[^:@/?#\\]+):\d+$/.test(req.url ?? "")) return refuse(400);
         const { hostname, port } = new URL(`http://${req.url}`);
-        const up: Socket = track(net.connect({ host: hostname.replace(/^\[|\]$/g, ""), port: Number(port || 80), ...guardFor(hostname) }));
+        const checked = guardFor(hostname);
+        const join = (up: Socket, connected: boolean) => {
         const connectTimer = setTimeout(() => up.destroy(new Error("Connect timed out")), timeoutMs);
         let open = false;
-        up.on("connect", () => {
+        const established = () => {
           clearTimeout(connectTimer); open = true;
           client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
           if (head.length) up.write(head);
           up.pipe(client); client.pipe(up);
-        });
+        };
+        if (connected) established(); else up.on("connect", established);
         up.on("error", e => { if (!open) refuse(statusFor(e)); });
         up.on("close", () => { clearTimeout(connectTimer); if (open) client.destroy(); });
         client.on("close", () => up.destroy());
+        };
+        if (!via) return join(track(net.connect({ host: hostname.replace(/^\[|\]$/g, ""), port: Number(port || 80), ...checked })), false);
+        const given = new AbortController(), timer = setTimeout(() => given.abort(), timeoutMs);
+        client.on("close", () => given.abort());
+        tunnel(via, `${hostname}:${port || 80}`, given.signal).then(up => {
+          // The gate may have been cut, or the client gone, while the upstream proxy was connecting.
+          if (isCut || client.destroyed) up.destroy(); else join(track(up), true);
+        }, e => { if (!client.destroyed) refuse(statusFor(e)); }).finally(() => clearTimeout(timer));
       } catch (e) { refuse(e instanceof BlockedError ? 403 : 400); }
     });
     server.on("connection", s => { track(s); if (isCut) s.destroy(); });
 
-    await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+    await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(listenPort, bind, resolve); });
     return {
       url: `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`,
       cut: async () => { isCut = true; sockets.forEach(s => s.destroy()); },
@@ -233,7 +286,9 @@ export function createNetwork(deps: NetworkDeps = {}) {
   return { fetchPage, startGuardProxy, startGate };
 }
 
-const network = createNetwork();
+interface GateOptions { guarded: boolean; /** Where to listen: this machine only, on any free port, unless given. */ host?: string; port?: number }
+
+const network = createNetwork({ upstream: process.env.TABSTOP_EGRESS_PROXY });
 interface FetchOptions { allowPrivateNetwork?: boolean; /** Expect JSON, not a page. */ json?: boolean }
 
 /** GET a URL as text, following redirects. Throws on non-2xx, oversized or blocked targets. */
@@ -247,6 +302,6 @@ export function startGuardProxy(): Promise<Gate> {
   return network.startGuardProxy();
 }
 /** The same proxy, whose connections can be cut while the browser goes on. Only a guarded one refuses private addresses. */
-export function startGate(options: { guarded: boolean }): Promise<Gate> {
+export function startGate(options: GateOptions): Promise<Gate> {
   return network.startGate(options);
 }

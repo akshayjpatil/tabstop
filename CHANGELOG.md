@@ -21,6 +21,10 @@
   updated in place.
 - **The HTTP server can require sign-in:** OAuth access tokens from your authorization server,
   static tokens stored as hashes, or both, with limits per client on requests and audits.
+  Microsoft Entra v2 tokens work through `TABSTOP_OAUTH_AUDIENCE` and
+  `TABSTOP_OAUTH_ADVERTISED_SCOPE` (not tried against a real tenant).
+- **Egress proxy** for a hosted server: `compose.egress.yaml` runs Chromium in a container with no
+  route of its own (`TABSTOP_EGRESS_PROXY`, `dist/egress.js`).
 
 ### Changed
 
