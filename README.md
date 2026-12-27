@@ -1,5 +1,7 @@
 # tabstop
 
+[![npm version](https://img.shields.io/npm/v/tabstop.svg)](https://www.npmjs.com/package/tabstop) [![M8ven Score](https://m8ven.ai/badge/mcp/akshayjpatil/tabstop)](https://m8ven.ai/mcp/akshayjpatil/tabstop?s=readme)
+
 **The accessibility agent that tabs through your page.**
 *Scanners check your DOM. tabstop checks your tab order.*
 
