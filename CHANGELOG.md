@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.3.1 (2026-12-27)
+
+### Changed
+
+- README: a full usage reference for every command and option, the MCP tools, the HTTP server,
+  the GitHub Action, the report fields and troubleshooting. No change in behaviour.
+
 ## 0.3.0 (2026-12-27)
 
 ### Added

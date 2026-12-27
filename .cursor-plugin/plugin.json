@@ -1,6 +1,6 @@
 {
   "name": "tabstop",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "The accessibility agent that tabs through your page. Run automated WCAG 2.2 AA checks on any URL or HTML, walk the keyboard tab order, and apply safe fixes.",
   "author": { "name": "Akshay Patil", "url": "https://github.com/akshayjpatil" },
   "homepage": "https://github.com/akshayjpatil/tabstop",

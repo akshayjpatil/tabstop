@@ -6,7 +6,7 @@ import { fetchPage } from "./net.js";
 import { pageSetup } from "./setup.js";
 import type { AuditOptions, AuditReport, Issue, Severity, TabStop } from "./types.js";
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.3.1";
 const SEVERITY_ORDER: Record<Severity, number> = { critical: 0, serious: 1, moderate: 2, minor: 3 };
 const sev = (impact?: string | null): Severity =>
   impact === "critical" ? "critical" : impact === "serious" ? "serious" : impact === "moderate" ? "moderate" : "minor";

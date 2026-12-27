@@ -19,6 +19,11 @@ WCAG and do not replace manual testing or testing with disabled users.
 It ships as **one MCP server + one Agent Skill** with thin manifests for
 individual AI platforms.
 
+**Contents:** [Quick start](#quick-start) · [Command reference](#command-reference) ·
+[MCP tools](#mcp-tool-reference) · [HTTP server](#http-server) · [GitHub Action](#github-action-reference) ·
+[Report output](#report-output) · [Troubleshooting](#troubleshooting) ·
+[Environment](#exit-codes-and-environment) · [Install per platform](#install-per-platform)
+
 ## Quick start
 
 Needs Node `^22.22.2 || ^24.15.0 || >=26.0.0`.
@@ -257,6 +262,205 @@ below `--min-score`), `2` usage or runtime error.
 | `TABSTOP_ALLOWED_HOSTS` | Comma-separated host names the HTTP server answers to. When set, requests with a browser `Origin` from elsewhere are refused too. A server on loopback always allows only loopback names and these |
 | `TABSTOP_MAX_CONCURRENT_AUDITS` | MCP server audits running at once (2); 10 more queue |
 | `TABSTOP_AUDIT_TIMEOUT_MS` | MCP server limit per audit (130000) |
+
+## Command reference
+
+Every command also takes `--help` (`-h`) and `--version` (`-v`). An option that does not
+belong to a command is an error. Examples use `tabstop`; without a global install
+(`npm install -g tabstop`), write `npx -y tabstop`.
+
+### `tabstop audit <url|file>`
+
+Checks one page: an `http(s)` URL, a `file://` URL or an HTML file.
+
+| Option | Effect |
+|---|---|
+| `--mode auto\|dom\|browser` | See [Modes](#modes). URLs default to `auto`, files to `dom` |
+| `--md`, `--json` | Markdown (default) or JSON on stdout |
+| `--min-score N` | Fail if the score is below `N` (0-100), instead of failing on any critical or serious issue |
+| `--standard ID` | Mark the findings a [standard](#standards-and-mandates) references. The default gate then counts only those |
+| `--fix` | Fix a local file in place, then audit it. See [Fix mode](#fix-mode) |
+| page options | See below |
+
+```bash
+tabstop audit page.html                                   # static check of a file
+tabstop audit page.html --mode browser --json > report.json
+tabstop audit http://localhost:3000 --mode browser --min-score 90
+tabstop audit page.html --fix                             # edits page.html
+tabstop audit src/Card.tsx --fix                          # edits source; it is not scored
+```
+
+### Page options
+
+For `audit`, `diff` and `storybook`; `announce` takes the first three. Any of them needs a
+browser, so `audit` then runs in browser mode. See
+[Menus, dialogs and phone layouts](#menus-dialogs-and-phone-layouts).
+
+| Option | Effect |
+|---|---|
+| `--click SELECTOR` | Click an element first. Repeat for more clicks, in order. Each selector must match one element |
+| `--wait-for SELECTOR` | Wait until a matching element is visible |
+| `--viewport WxH` | Window size, such as `390x844`. Default 1280x800, or that of the device |
+| `--device NAME` | Emulate a device from Playwright's list, such as `"iPhone 15"` |
+| `--press-keys` | [Press Enter and Space](#check-that-enter-and-space-really-work) on custom controls. This activates them |
+
+### `tabstop diff <before> <after>`
+
+Compares the keyboard walk of two versions of a page. Each is a URL or an HTML file. Needs a
+browser. Takes `--md`, `--json`, the page options, and:
+
+| Option | Effect |
+|---|---|
+| `--fail-on LIST` | Comma-separated kinds that fail: `lost`, `trapped`, `focus`, `unreachable`, `inoperable`, `reordered`, `incomplete`, `added`, or `none`. Default: all but `added` |
+| `--label TEXT` | A name for the page in the report heading |
+
+```bash
+tabstop diff old.html new.html
+tabstop diff https://example.com https://preview.example.com --fail-on lost,trapped
+tabstop diff old.html new.html --click "#menu-button" --json
+```
+
+See [Keyboard diff](#keyboard-diff) for how controls are matched and what exit `2` means.
+
+### `tabstop storybook <url|dir>`
+
+| Option | Effect |
+|---|---|
+| `--include PATTERN` | Only stories whose id, title, `title/name` or file matches this glob or `/regex/`. Repeat to add more |
+| `--concurrency N` | Stories audited at once, 1-4. Default 1 |
+| `--min-score N` | Fail if a story scores below `N` |
+| `--md`, `--json` | Output format |
+| page options | Applied to every story |
+
+See [Storybook](#storybook).
+
+### `tabstop announce <url|file>`
+
+Takes `--md`, `--json`, `--click`, `--wait-for` and `--viewport`. It needs setup first: see
+[Hear a real screen reader](#hear-a-real-screen-reader-optional). It exits `1` when a stop is
+silent or its name is not heard, `2` when not every stop was reached, and `130` on Ctrl+C.
+
+### `tabstop standards`
+
+Lists the IDs that `--standard` and the MCP `standard` argument accept: `wcag22-aa`,
+`us-ada-title-ii`, `us-hhs-504`, `us-section-508`, `eu-en-301-549`, `eu-eaa`,
+`uk-public-sector`, `ca-ontario-aoda`, `ca-manitoba`, `ca-federal`, `in-sebi`, `il-si-5568`,
+`au-dda` and `jp-jis-x-8341-3`.
+
+### `tabstop mcp`
+
+Starts the MCP server on stdio, which is what MCP clients run. `--http` serves Streamable
+HTTP instead, on `--port` (default `$PORT` or 8080). See [HTTP server](#http-server).
+
+## MCP tool reference
+
+After adding the [client config](#quick-start), ask your assistant in plain words, for
+example "Audit http://localhost:3000 for accessibility" or "Did my change break keyboard
+access?". It picks the tool.
+
+| Tool | Arguments (`?` = optional) |
+|---|---|
+| `audit_url` | `url`, `format?`, `mode?`, `standard?`, page arguments |
+| `audit_html` | `html`, `format?`, `mode?`, `standard?`, page arguments. Static analysis unless `mode` or a page argument asks for a browser |
+| `keyboard_walkthrough` | `url` or `html`, `mode?`, page arguments |
+| `keyboard_diff` | `before_url` or `before_html`, `after_url` or `after_html`, `format?`, page arguments |
+| `audit_storybook` | `url`, or `directory` (stdio only, absolute path), `include?` (list), `max_stories?` (1-40, default 20), `format?`, page arguments |
+| `suggest_fixes` | `html`: HTML or JSX/TSX source. Returns the fixed text; writes no file |
+| `list_standards` | none |
+
+`format` is `markdown` (default) or `json`. The page arguments are `viewport`, `device`,
+`wait_for`, `click` (a list of up to 10 selectors) and `press_keys`; they work like the
+command line options.
+
+## HTTP server
+
+```bash
+tabstop mcp --http --port 8080                 # this machine only
+curl http://127.0.0.1:8080/health
+```
+
+The MCP endpoint is `POST /mcp`, stateless, with request bodies up to 4 MiB. It refuses to
+audit private-network addresses unless `TABSTOP_ALLOW_PRIVATE_NETWORK=1`, so to check a page
+on `localhost`, use the CLI or the stdio server.
+
+To let other machines connect, set `TABSTOP_HOST=0.0.0.0` and configure sign-in. For a
+private server, a static token is the simplest:
+
+```bash
+token="$(openssl rand -base64 32)"   # give this to the client
+hash="$(printf %s "$token" | openssl dgst -sha256 -r | cut -d ' ' -f 1)"
+TABSTOP_ACCESS_TOKENS="ci:$hash" TABSTOP_HOST=0.0.0.0 tabstop mcp --http
+```
+
+The client sends `Authorization: Bearer <token>`. Put HTTPS in front of it. For OAuth, Docker,
+the egress proxy and the limits, see [Who may use it](PUBLISHING.md#who-may-use-it) and
+[the environment variables](#exit-codes-and-environment).
+
+## GitHub Action reference
+
+The Action runs `tabstop diff` on pull requests; see [CI](#ci) for how to use it safely.
+
+```yaml
+- uses: actions/checkout@v4
+- uses: akshayjpatil/tabstop@v0.3.1
+  with:
+    pages: |
+      public/index.html
+    root: public
+```
+
+Give either `pages`, or both `before` and `after`.
+
+| Input | Meaning |
+|---|---|
+| `pages` | HTML files in the repository, one per line, each compared with the base commit's version |
+| `root` | Directory the site is served from. Default: the repository root |
+| `before`, `after` | A file or URL for each version |
+| `base` | Commit, branch or tag to compare `pages` with. Default: where the pull request left its base branch |
+| `fail-on` | As `--fail-on` |
+| `click` | Selectors to click first, one per line |
+| `wait-for`, `viewport`, `device` | As the command line options |
+| `press-keys` | `true` to press Enter and Space. Default `false` |
+| `comment` | `false` (default), `true` or `on-failure` |
+| `comment-id` | Keeps comments from matrix jobs apart |
+| `github-token` | Token for the comment. Default `github.token` |
+
+The output `failed` lists the kinds that failed the check, and is empty when it passed. To fail
+on a score instead, run `tabstop audit` in a step, as
+[`examples/pr-audit.yml`](examples/pr-audit.yml) does.
+
+## Report output
+
+The markdown report gives the score, the issue counts, what was not measured, and for each
+issue its severity, WCAG criterion, element and fix. `audit --json` gives:
+
+| Field | Content |
+|---|---|
+| `score`, `summary` | The score, and counts by severity |
+| `mode` | `browser` or `dom`: check it before trusting a missing finding |
+| `issues[]` | `rule`, `severity`, `wcag`, `message`, `selector`, `fix`, and in browser mode sometimes `component` |
+| `byRule[]`, `causes[]` | Findings counted by rule, and grouped by likely shared cause |
+| `tabOrder[]` | Each stop: `index`, `selector`, `role`, `name`, `tabindex`, `focusVisible` |
+| `structure` | Headings and landmarks |
+| `notes[]` | The limits of this run |
+
+```bash
+tabstop audit page.html --json | jq '.issues[] | select(.severity == "critical") | .selector'
+```
+
+A full example: [`examples/sample-report.md`](examples/sample-report.md).
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| The report says `mode: dom` for a URL | No browser started. Set `TABSTOP_CHROMIUM_PATH`, or run `npx playwright-core install chromium`. `--mode browser` shows the error |
+| Chromium does not start as root or in a container | Its sandbox cannot start. Set `TABSTOP_NO_SANDBOX=1`, only in a throwaway container or for pages you trust |
+| `File not found` for a web address | Include `http://` or `https://` |
+| `... is source code, not a page` | Audit what it renders (dev server or Storybook), or add `--fix` to edit the source |
+| A menu or dialog is not checked | Open it with `--click` |
+| The HTTP server refuses to start | It listens beyond this machine without sign-in. See [HTTP server](#http-server) |
+| The HTTP server will not audit `localhost` | Set `TABSTOP_ALLOW_PRIVATE_NETWORK=1` on a private server, or use the CLI |
 
 ## Architecture
 
