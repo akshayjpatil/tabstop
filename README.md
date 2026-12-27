@@ -23,6 +23,12 @@ individual AI platforms.
 
 Needs Node `^22.22.2 || ^24.15.0 || >=26.0.0`.
 
+`playwright-core` is a runtime dependency on purpose: browser mode drives a
+real Chromium to press Tab through the page (and `tabstop announce` uses it
+for real screen-reader checks). It is an optional adapter at run time — with
+no Chromium available, tabstop falls back to static DOM analysis and says so
+in the report.
+
 ```bash
 # Browser mode needs a Chromium. Point at one you have...
 export TABSTOP_CHROMIUM_PATH=/path/to/chrome-or-chromium
@@ -333,6 +339,10 @@ See [`CHANGELOG.md`](CHANGELOG.md) for what each version added.
 ## Roadmap
 
 - Later: a hosted remote MCP instance, and a GitHub App for line-level review comments.
+
+## Privacy
+
+See the [privacy policy](docs/privacy.md) and [terms](docs/terms.md).
 
 ## License
 
