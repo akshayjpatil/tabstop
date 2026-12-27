@@ -7,18 +7,21 @@ time; fields and limits change.
 ## Already in place (verified on main)
 
 - **Tools + annotations** (`src/mcp.ts`): 7 tools, each with `title` and
-  explicit `readOnlyHint` / `destructiveHint` / `openWorldHint` booleans.
+  explicit `readOnlyHint` / `destructiveHint` / `idempotentHint` /
+  `openWorldHint` booleans (all four hints OpenAI's directory requires).
   Justification to paste into review forms:
   - `audit_url`, `audit_html`, `keyboard_walkthrough`, `keyboard_diff`,
     `audit_storybook`: `readOnlyHint=false` (optional `click`/`press_keys`
     can activate page controls, so read-only is not promised),
     `destructiveHint=false` (nothing is deleted; press-keys runs in copies
     of the page where nothing that pressing does can be sent, though loading
-    each copy repeats the page's own requests), `openWorldHint=true` (fetches arbitrary
+    each copy repeats the page's own requests), `idempotentHint=false`
+    (repeating a call can activate controls again), `openWorldHint=true` (fetches arbitrary
     public URLs / loads page resources).
-  - `list_standards`: read-only, non-destructive, closed-world (built-in data).
+  - `list_standards`: read-only, non-destructive, idempotent, closed-world
+    (built-in data).
   - `suggest_fixes`: read-only (returns text, writes no file),
-    non-destructive, closed-world (input is the supplied source).
+    non-destructive, idempotent, closed-world (input is the supplied source).
 - **Remote hardening**: SSRF guard checked at connect time on every redirect
   and for Chromium via a guard proxy (`src/net.ts`): private, loopback,
   link-local (incl. 169.254.169.254), CGNAT, documentation, multicast,

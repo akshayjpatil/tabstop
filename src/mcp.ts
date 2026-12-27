@@ -69,8 +69,10 @@ export function buildServer({ allowPrivateNetwork = true, run = runInProcess, lo
     }
   };
   // Every tool returns text; only those that can load a page in a browser reach outside this process. Those that take press_keys
-  // can activate a page's controls, so they are not promised to be read-only.
-  const annotations = (openWorldHint: boolean, pressesKeys = false) => ({ readOnlyHint: !pressesKeys, destructiveHint: false, openWorldHint });
+  // can activate a page's controls, so they are not promised to be read-only, and repeating them can change state again,
+  // so they are not idempotent either. The rest are pure functions of their input.
+  const annotations = (openWorldHint: boolean, pressesKeys = false) =>
+    ({ readOnlyHint: !pressesKeys, destructiveHint: false, idempotentHint: !pressesKeys, openWorldHint });
 
   server.registerTool("audit_url", {
     title: "Audit a URL for accessibility",

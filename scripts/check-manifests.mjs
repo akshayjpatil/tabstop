@@ -99,8 +99,8 @@ export function checkManifests(root) {
   if (!(json["manifest.json"]?.privacy_policies ?? []).length) problems.push("manifest.json: privacy_policies missing");
   // Tool annotations: every tool needs a title and explicit hint booleans.
   const mcpSrc = read("src/mcp.ts");
-  if (!/readOnlyHint/.test(mcpSrc) || !/destructiveHint/.test(mcpSrc) || !/openWorldHint/.test(mcpSrc))
-    problems.push("src/mcp.ts: tools must carry readOnlyHint, destructiveHint and openWorldHint annotations");
+  if (!/readOnlyHint/.test(mcpSrc) || !/destructiveHint/.test(mcpSrc) || !/idempotentHint/.test(mcpSrc) || !/openWorldHint/.test(mcpSrc))
+    problems.push("src/mcp.ts: tools must carry readOnlyHint, destructiveHint, idempotentHint and openWorldHint annotations");
   const titles = [...mcpSrc.matchAll(/registerTool\(\s*["'`]([^"'`]+)["'`],\s*\{\s*title:/g)].map(m => m[1]);
   for (const t of registered) if (!titles.includes(t)) problems.push(`src/mcp.ts: tool "${t}" has no title`);
 

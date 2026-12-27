@@ -118,6 +118,7 @@ test("tools carry truthful annotations", async () => {
   for (const t of (await client.listTools()).tools) {
     assert.equal(t.annotations.readOnlyHint, !("press_keys" in t.inputSchema.properties), t.name);
     assert.equal(t.annotations.destructiveHint, false, t.name);
+    assert.equal(t.annotations.idempotentHint, !("press_keys" in t.inputSchema.properties), t.name);
     assert.equal(t.annotations.openWorldHint, ["audit_url", "audit_html", "keyboard_walkthrough", "keyboard_diff", "audit_storybook"].includes(t.name), t.name);
   }
 });
