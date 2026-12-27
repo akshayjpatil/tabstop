@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "tabstop",
   "display_name": "tabstop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The accessibility agent that tabs through your page. Automated WCAG 2.2 AA checks, keyboard tab-order walkthroughs, and safe deterministic fixes.",
   "author": {
     "name": "Akshay Patil",

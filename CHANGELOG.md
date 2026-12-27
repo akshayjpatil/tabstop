@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.0 (2026-12-27)
+
 ### Added
 
 - **React component and source file** behind each finding and tab stop (React 18 and 19, browser
