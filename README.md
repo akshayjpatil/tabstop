@@ -19,10 +19,12 @@ WCAG and do not replace manual testing or testing with disabled users.
 It ships as **one MCP server + one Agent Skill** with thin manifests for
 individual AI platforms.
 
-**Contents:** [Quick start](#quick-start) · [Command reference](#command-reference) ·
+**Contents:** [Quick start](#quick-start) · [Installation](#installation) · [Command reference](#command-reference) ·
 [MCP tools](#mcp-tool-reference) · [HTTP server](#http-server) · [GitHub Action](#github-action-reference) ·
 [Report output](#report-output) · [Troubleshooting](#troubleshooting) ·
-[Environment](#exit-codes-and-environment) · [Install per platform](#install-per-platform)
+[Environment](#exit-codes-and-environment) · [Install per platform](#install-per-platform) ·
+[Agent Skill](#agent-skill) · [Library](#use-as-a-library) · [Docker](#run-in-docker) · [Development](#development) ·
+[Getting help](#getting-help)
 
 ## Quick start
 
@@ -64,6 +66,33 @@ git clone https://github.com/akshayjpatil/tabstop && cd tabstop
 npm ci && npm run build
 node dist/cli.js audit test/fixtures/inaccessible.html --mode browser   # demo
 ```
+
+## Installation
+
+| Way | Commands |
+|---|---|
+| Without installing | `npx -y tabstop <command>` (add `@0.3.2` to pin a version) |
+| Global | `npm install -g tabstop`, then `tabstop <command>` |
+| In a project | `npm install --save-dev tabstop`, then `npx tabstop <command>` |
+| From source | `git clone https://github.com/akshayjpatil/tabstop && cd tabstop && npm ci && npm run build`, then `node dist/cli.js <command>` |
+| Docker | See [Run in Docker](#run-in-docker) |
+
+Check the install with `tabstop --version`.
+
+### Set up a browser
+
+Browser mode needs Chromium or Chrome. Use the one you have, or download Playwright's:
+
+```bash
+export TABSTOP_CHROMIUM_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"  # macOS
+export TABSTOP_CHROMIUM_PATH="$(command -v chromium || command -v google-chrome)"            # Linux
+$env:TABSTOP_CHROMIUM_PATH = "C:\Program Files\Google\Chrome\Application\chrome.exe"       # Windows PowerShell
+
+npx playwright-core install chromium   # or download one
+```
+
+In a project, `npx tabstop audit <url> --mode browser` fails with the reason if no browser
+starts, which makes it a quick check of the setup.
 
 ## Modes
 
@@ -396,13 +425,92 @@ The client sends `Authorization: Bearer <token>`. Put HTTPS in front of it. For 
 the egress proxy and the limits, see [Who may use it](PUBLISHING.md#who-may-use-it) and
 [the environment variables](#exit-codes-and-environment).
 
+### Run in Docker
+
+The image includes Chromium. It listens beyond the container, so it needs sign-in (or
+`TABSTOP_ALLOW_UNAUTHENTICATED=1`, only when nothing else can reach it).
+
+```bash
+git clone https://github.com/akshayjpatil/tabstop && cd tabstop
+docker build -t tabstop .
+docker run --rm -p 127.0.0.1:8080:8080 --memory 2g \
+  -e TABSTOP_ACCESS_TOKENS="ci:<sha256 of the token>" tabstop
+```
+
+[`compose.yaml`](compose.yaml) runs it with no capabilities, a read-only file system and memory
+and process limits. It starts without sign-in on loopback:
+
+```bash
+docker compose up --build --detach
+curl http://127.0.0.1:8080/health
+```
+
+### Put it on the internet
+
+1. Run it behind an HTTPS proxy, such as Caddy, that passes `/mcp` and everything below
+   `/.well-known/oauth-protected-resource`.
+2. Configure sign-in, and set `TABSTOP_ALLOW_UNAUTHENTICATED=0` so that a mistake stops the
+   server instead of opening it.
+3. Set `TABSTOP_ALLOWED_HOSTS` to the public host name, and `TABSTOP_TRUSTED_PROXY_HOPS` to the
+   number of proxies (1 for Caddy alone).
+4. Keep a memory limit: one page can make Chromium use several gigabytes.
+5. Restrict outbound traffic.
+
+```bash
+export TABSTOP_ALLOWED_HOSTS=tabstop.example.com TABSTOP_TRUSTED_PROXY_HOPS=1 TABSTOP_ALLOW_UNAUTHENTICATED=0
+export TABSTOP_OAUTH_ISSUER=https://id.example.com TABSTOP_OAUTH_RESOURCE=https://tabstop.example.com/mcp
+docker compose up --build --detach
+```
+
+### OAuth
+
+tabstop is only the resource server: your authorization server signs people in. Register the
+public `/mcp` URL there as an API (audience). Access tokens must be JWTs signed with RSA, ECDSA
+or EdDSA, with that URL in `aud`, and with `sub` and `exp`. MCP clients also need a way to
+register with your authorization server.
+
+For **Microsoft Entra** (v2.0 tokens), register an application, set its Application ID URI to
+the `/mcp` URL, expose a scope such as `mcp.access`, set `requestedAccessTokenVersion` to 2, and:
+
+```bash
+TABSTOP_OAUTH_ISSUER=https://login.microsoftonline.com/<tenant-id>/v2.0
+TABSTOP_OAUTH_RESOURCE=https://tabstop.example.com/mcp
+TABSTOP_OAUTH_AUDIENCE=<the application's client ID>
+TABSTOP_OAUTH_SCOPE=mcp.access
+TABSTOP_OAUTH_ADVERTISED_SCOPE=https://tabstop.example.com/mcp/mcp.access
+```
+
+This follows Microsoft's documentation and has not been tried against a real tenant.
+
+### Tokens and limits
+
+Static tokens need at least 32 characters; only their SHA-256 hashes are configured. To replace
+one, list the new hash under the same name beside the old one, restart, then remove the old one.
+
+Each client may send 60 requests a minute, have 3 audits running or queued, and start 200 a day.
+Over a limit the answer is `429` with `Retry-After`. Counts are kept in memory, per instance.
+
+### Outbound network rules
+
+`audit_url` fetches any URL it is given, and in a browser so does the page. The server refuses
+private addresses, but add rules outside the container too: allow public addresses, your DNS
+resolver and your authorization server, and refuse private ranges, link-local (including the
+cloud metadata address `169.254.169.254`) and the host's own addresses. This does the main part
+without firewall rules, giving the browser's container no route out:
+
+```bash
+docker compose -f compose.yaml -f compose.egress.yaml up --build --detach
+```
+
+Details are under [Outbound network rules](PUBLISHING.md#outbound-network-rules).
+
 ## GitHub Action reference
 
 The Action runs `tabstop diff` on pull requests; see [CI](#ci) for how to use it safely.
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: akshayjpatil/tabstop@v0.3.1
+- uses: akshayjpatil/tabstop@v0.3.2
   with:
     pages: |
       public/index.html
@@ -428,6 +536,35 @@ Give either `pages`, or both `before` and `after`.
 The output `failed` lists the kinds that failed the check, and is empty when it passed. To fail
 on a score instead, run `tabstop audit` in a step, as
 [`examples/pr-audit.yml`](examples/pr-audit.yml) does.
+
+### Recipes
+
+Fail a pull request on a low score (any CI system can run these two lines):
+
+```bash
+export TABSTOP_CHROMIUM_PATH="$(command -v google-chrome)"
+npx -y tabstop audit ./dist/index.html --mode browser --min-score 90
+```
+
+Compare a preview deployment with production on GitHub:
+
+```yaml
+on: [pull_request]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  keyboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: akshayjpatil/tabstop@v0.3.2
+        with:
+          before: https://example.com/
+          after: https://preview.example.com/
+          comment: on-failure
+```
+
+Audit every Storybook story: copy [`examples/storybook.yml`](examples/storybook.yml).
 
 ## Report output
 
@@ -514,6 +651,88 @@ read the hosting notes in [`PUBLISHING.md`](PUBLISHING.md) first.
 | VS Code | `.vscode/mcp.json` (included), or via the GitHub MCP Registry |
 | Windsurf / Devin, Zed, Cline, Continue, Goose, JetBrains | Paste the universal snippet into each client's MCP settings — see [`docs/platforms.md`](docs/platforms.md) |
 
+### Client setup
+
+Every local client runs the same command, `npx -y tabstop mcp`. To give it a browser, add
+`"env": { "TABSTOP_CHROMIUM_PATH": "/path/to/chrome" }` beside `args`.
+
+| Client | Steps |
+|---|---|
+| Claude Code | `claude mcp add tabstop -- npx -y tabstop mcp`, or `/plugin marketplace add akshayjpatil/tabstop` then `/plugin install tabstop@tabstop-marketplace` |
+| Claude Desktop | Add the universal snippet to `claude_desktop_config.json`, or build a bundle with `npm run bundle:mcpb` |
+| Cursor | Use the deeplink above, or add the universal snippet to `.cursor/mcp.json` |
+| VS Code | Put the snippet below in `.vscode/mcp.json` |
+| Windsurf / Devin | Settings → Cascade → MCP servers → add the universal snippet |
+| Zed | Add the snippet below to `settings.json` |
+| Cline | MCP Servers panel → Configure → universal snippet |
+| Continue | `.continue/mcpServers/tabstop.yaml` with the name, command and args |
+| Goose | `goose configure` → Add extension → Command-line → `npx -y tabstop mcp` |
+| JetBrains | Settings → Tools → AI Assistant → MCP → universal snippet |
+| Gemini CLI | `gemini extensions install https://github.com/akshayjpatil/tabstop` |
+
+VS Code:
+
+```json
+{ "servers": { "tabstop": { "type": "stdio", "command": "npx", "args": ["-y", "tabstop", "mcp"] } } }
+```
+
+Zed:
+
+```json
+{ "context_servers": { "tabstop": { "command": "npx", "args": ["-y", "tabstop", "mcp"], "env": {} } } }
+```
+
+LangChain (JavaScript), after `npm i @langchain/mcp-adapters @langchain/core @langchain/langgraph`:
+
+```js
+import { MultiServerMCPClient } from "@langchain/mcp-adapters";
+
+const client = new MultiServerMCPClient({
+  mcpServers: { tabstop: { transport: "stdio", command: "npx", args: ["-y", "tabstop", "mcp"] } },
+});
+const tools = await client.getTools(); // pass these to your agent
+await client.close();                  // when the agent has finished
+```
+
+## Agent Skill
+
+[`skills/tabstop/SKILL.md`](skills/tabstop/SKILL.md) tells an assistant when to use tabstop and
+how to report results honestly. The plugin manifests include it. To add it by hand, copy the
+`skills/tabstop` folder into your assistant's skills folder, for Claude Code:
+
+```bash
+git clone --depth 1 https://github.com/akshayjpatil/tabstop /tmp/tabstop
+mkdir -p ~/.claude/skills && cp -r /tmp/tabstop/skills/tabstop ~/.claude/skills/
+```
+
+A workflow that works with any assistant:
+
+1. Audit first, and group findings by severity.
+2. Walk the tab order when the complaint is about the keyboard or focus.
+3. Apply `suggest_fixes`, then fix the rest by hand. Write alt text and labels yourself.
+4. Audit again, and run a keyboard diff to check nothing was lost.
+5. Test by hand with a keyboard and a screen reader before calling anything accessible.
+
+## Use as a library
+
+```bash
+npm install tabstop
+```
+
+```js
+import { auditHtml, auditUrl } from "tabstop";
+
+const fromMarkup = await auditHtml('<img src="chart.png">', "snippet");
+console.log(fromMarkup.score, fromMarkup.issues.map(i => i.rule));
+
+const fromPage = await auditUrl("https://example.com", { mode: "browser" });
+console.log(fromPage.tabOrder.map(stop => stop.name));
+```
+
+The report has the fields under [Report output](#report-output). `auditUrl` also takes
+`viewport`, `device`, `waitFor`, `click`, `pressKeys` and `allowPrivateNetwork`. If the URL comes
+from someone else, pass `allowPrivateNetwork: false`. `tabstop/mcp` exports the MCP server.
+
 ## CI
 
 [`examples/keyboard-diff.yml`](examples/keyboard-diff.yml) fails a PR that
@@ -539,6 +758,26 @@ This repo runs its tests and audits its own fixture in
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 See [`CHANGELOG.md`](CHANGELOG.md) for what each version added.
+
+## Development
+
+```bash
+npm ci
+npm run build
+TABSTOP_CHROMIUM_PATH=/path/to/chrome npm test   # browser tests are skipped without a browser
+npm run demo                                     # audit the sample page
+npm run check:manifests                          # versions and tool lists agree
+npm run bundle:mcpb                              # build the desktop bundle
+```
+
+Releases are described in [`PUBLISHING.md`](PUBLISHING.md#releasing-to-npm).
+
+## Getting help
+
+Open an issue at <https://github.com/akshayjpatil/tabstop/issues>. For a wrong finding, include
+the command or tool, the mode the report says ran, the version, and the URL or a small piece of
+HTML that shows it. Never include credentials or private source. See
+[`docs/support.md`](docs/support.md).
 
 ## Roadmap
 

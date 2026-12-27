@@ -3,7 +3,7 @@
   "name": "io.github.akshayjpatil/tabstop",
   "title": "tabstop",
   "description": "Tabs through your page: keyboard tab-order evidence, WCAG 2.2 AA checks, safe fixes.",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "websiteUrl": "https://github.com/akshayjpatil/tabstop",
   "icons": [
     {
@@ -22,7 +22,7 @@
     {
       "registryType": "npm",
       "identifier": "tabstop",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "transport": {
         "type": "stdio"
       },

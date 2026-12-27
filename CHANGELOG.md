@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.3.2 (2026-12-27)
+
+### Changed
+
+- README: installation, browser setup, client setup, the Agent Skill, library use, Docker and
+  hosting, CI recipes, development and getting help. No change in behaviour.
+
 ## 0.3.1 (2026-12-27)
 
 ### Changed

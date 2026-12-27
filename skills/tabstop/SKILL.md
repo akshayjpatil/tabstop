@@ -4,7 +4,7 @@ description: Audit web pages and HTML for accessibility (WCAG 2.2 AA) — keyboa
 license: MIT
 metadata:
   author: Akshay Patil
-  version: "0.3.1"
+  version: "0.3.2"
 ---
 
 # tabstop — the accessibility agent that tabs through your page

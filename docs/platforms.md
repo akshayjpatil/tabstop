@@ -30,7 +30,7 @@ from other machines: see "Who may use it" in PUBLISHING.md.
   `{ "servers": { "tabstop": { "type": "stdio", "command": "npx", "args": ["-y", "tabstop", "mcp"] } } }`
   Also discoverable via the GitHub MCP Registry once listed.
 - **Windsurf / Devin** — Settings → Cascade → MCP servers → add the universal snippet.
-- **Zed** — `settings.json` → `"context_servers": { "tabstop": { "command": { "path": "npx", "args": ["-y", "tabstop", "mcp"] } } }`
+- **Zed** — `settings.json` → `"context_servers": { "tabstop": { "command": "npx", "args": ["-y", "tabstop", "mcp"] } }`
 - **Cline** — MCP Servers panel → Configure → universal snippet. Marketplace
   listing via issue on the Cline repo.
 - **Continue** — `.continue/mcpServers/tabstop.yaml` with name/command/args.
@@ -66,6 +66,3 @@ console.log(await audit.invoke({ html: '<img src="chart.png">' }));
 
 await client.close(); // after the agent has finished with the tools
 ```
-
-Until the npm package is published, use the `node` command shown at the top of
-this page.
