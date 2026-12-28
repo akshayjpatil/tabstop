@@ -16,22 +16,25 @@ export function args(argv = process.argv.slice(2)) {
   return out;
 }
 
-/** Reads `files` (paths inside the dataset repo) from `dir` when given, otherwise from the Hub, keeping a copy in `cache`. */
-export async function loadJsonl({ repo, revision = "main", files, dir, cache }) {
+/** Reads `files` (paths inside the dataset repo) from `dir` when given, otherwise from the Hub, keeping a copy in `cache`.
+ *  Returns the rows and the commit the Hub resolved `revision` to, so a report always names the exact data it used. */
+export async function loadJsonl({ repo, revision, files, dir, cache }) {
   const rows = [];
+  let commit = dir ? `local:${dir}` : null;
   for (const file of files) {
     let text;
     if (dir) text = await readFile(join(dir, file), "utf8");
     else {
       const url = `https://huggingface.co/datasets/${repo}/resolve/${encodeURIComponent(revision)}/${file}`;
       const res = await fetch(url);
-      if (!res.ok) throw new Error(`Could not download ${url}: HTTP ${res.status}. Pass --data <folder> to read a local copy instead.`);
+      if (!res.ok) throw new Error(`Could not download ${url}: HTTP ${res.status}. If ${revision} is a tag that has not been created yet, pass --revision main; or pass --data <folder> to read a local copy.`);
       text = await res.text();
+      commit = res.headers.get("x-repo-commit") ?? commit;
       if (cache) { await mkdir(join(cache, file, ".."), { recursive: true }); await writeFile(join(cache, file), text); }
     }
     for (const line of text.split("\n")) if (line.trim()) rows.push({ ...JSON.parse(line), __file: file });
   }
-  return rows;
+  return { rows, commit: commit ?? revision };
 }
 
 export const pct = (a, b) => (b ? Math.round((1000 * a) / b) / 10 : null);

@@ -2,7 +2,9 @@
 
 Status: discovery only (M0). No application code was changed for this document.
 Date: 2026-12-28. Tabstop inspected at `main` `1cc27ee` (v0.3.2).
-Dataset: `Akshayjp11/react-a11y-repairs`, revision `e97dda7` as reviewed 2026-12-28.
+Dataset: `Akshayjp11/react-a11y-repairs`, reviewed 2026-12-28 at revision `e97dda7`. That commit is
+superseded by the v1.0 card update, which leaves the data files unchanged; integration pins the `v1.0`
+tag and records the exact commit (see §2.6).
 
 ## 1. What exists today
 
@@ -104,10 +106,31 @@ buggy/fixed code, diff, explanation, demo, tests with pass-before/after,
 axe violations before/after, validation struct (axe-core 4.14.1, jsdom,
 React 19.3.1), `source`/`source_license` (all original). Executable
 verification at build time; AI-written, not human-audited; jsdom cannot
-measure layout-dependent rules. Tabstop bench in-repo: caught 168/199 (84%)
-of axe-flagged group, 18/330 (5.5%) of interaction group; groups sum to 529,
-not 535 — discrepancy unexplained. Downloads 0, likes 1 at review: no
+measure layout-dependent rules. Tabstop bench in the dataset repo (Chrome,
+before 6 records were corrected): caught 168/199 (84%) of axe-flagged group,
+18/330 (5.5%) of interaction group. Downloads 0, likes 1 at review: no
 adoption evidence yet, and none should be claimed.
+
+Update for dataset v1.0 (card and LICENSE, data files unchanged):
+
+- Standalone `LICENSE` (MIT) added.
+- 529 vs 535 explained: 6 named records returned an error in the Chrome run
+  and were left out rather than counted as misses.
+- Empty fields audited and documented on the card: 51 records (13 patterns)
+  have no WCAG criterion because they are axe best-practice or ARIA Authoring
+  Practices keyboard bugs; 21 records have no tests because they are axe-only;
+  19 "needs review after" results are expected (label-in-name on symbol icon
+  buttons, `frame-tested` in jsdom, one out-of-scope `video-caption`).
+- Card now states the generation protocol, axe rule set, no assistive
+  technology testing, coverage gaps, versions, citation, and that effective
+  diversity is 107 patterns.
+
+Detection baseline in this repo: `bench/` (branch `datasets-bench`) runs
+tabstop on the dataset and on Veduis's WCAG 2.2 fail/pass pairs. It is the
+one home for tabstop's benchmarks; the dataset repo's `tabstop-bench/` is a
+frozen record of the numbers on the card. DOM mode, tabstop 0.3.2, all 535:
+caught 182 (axe 67/75, both 103/127, interaction 12/333); by pattern, at
+least one variant caught in 44 of 107 and every variant in 31.
 
 ## 2. Critique of the platform plan
 
@@ -158,7 +181,9 @@ One milestone, no new infrastructure, no hosted anything:
 1. **Pattern taxonomy mapping (data, not code):** map tabstop `rule` ids +
    axe rule ids → dataset `pattern`/`category` where a true match exists;
    record unmapped rules explicitly. This is the real integration seam and
-   its coverage number is the first honest metric.
+   its coverage number is the first honest metric. Seed it from the
+   `patterns` object that `bench/react-a11y-repairs.mjs` writes: the rules
+   observed to separate each pattern's buggy and fixed versions.
 2. **Local retrieval:** a `find_repair_examples` capability reading a pinned
    local snapshot of the dataset train split only (JSONL, cached under a
    user cache dir, revision recorded), deterministic metadata ranking
@@ -170,7 +195,13 @@ One milestone, no new infrastructure, no hosted anything:
    fixed-verified / unverified / regression using existing diff fail kinds.
 4. **Measure:** run the loop against held-out test-split patterns as
    fixtures (agent never sees test records via retrieval) and report
-   verified-repair rate vs the same agent without retrieval. If retrieval
+   verified-repair rate vs the same agent without retrieval. Score a repair
+   with the dataset's own runner (`harness.mjs`: jsdom, axe, user-event
+   behaviour and functional tests) rather than rebuilding it in tabstop.
+   Test patterns never appear in train by construction, so the `pattern` key
+   in the ranking never matches there: M2 measures transfer by category,
+   WCAG criterion and component behaviour, and 51 records have no WCAG
+   criterion. Report it that way. If retrieval
    doesn't move the number, stop and fix taxonomy/examples before building
    anything else.
 
@@ -209,7 +240,9 @@ and it must apply from the first experiment).
 Add standalone LICENSE file; explain tabstop-bench 529 vs 535; audit rows
 with empty WCAG criteria or zero tests; add citation/versioning and
 generation-protocol documentation; state effective diversity (107 patterns)
-plainly. Pin integration to a dataset revision SHA, never floating `main`.
+plainly. Done on the card for v1.0 (see §1.7). Pin integration to the
+`v1.0` tag and record the exact commit the Hub serves in every report, never
+floating `main`; `bench/` already does both.
 
 ## 3. Proposed architecture (minimal)
 
@@ -234,7 +267,7 @@ manifest sync. No LLM in core, no embeddings, no server, no dataset in npm.
 |---|---|---|
 | M0 | This document | — |
 | M1 | Taxonomy map + coverage report; dataset fixes (§2.6) | Coverage number known |
-| M2 | Local retrieval + skill loop; measured vs no-retrieval on held-out patterns | Verified-repair rate improves, or stop |
+| M2 | Local retrieval + skill loop; measured vs no-retrieval on held-out patterns, scored with the dataset's harness | Verified-repair rate improves on unseen patterns (category/WCAG transfer, not pattern match), or stop |
 | M3 | `find_repair_examples` MCP tool + manifest/skill sync | M2 gate passed |
 | M4 | Local opt-in outcome capture (metadata only) | Privacy review |
 | M5 | Benchmark freeze: fresh patterns, isolation rules, methodology doc | Before any public benchmark claim |

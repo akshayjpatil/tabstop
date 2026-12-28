@@ -1,6 +1,13 @@
 # Benchmarks
 
-Scripts that measure tabstop against public accessibility datasets on Hugging Face. They live
+Scripts that measure how well tabstop **detects** known accessibility bugs, using public datasets on
+Hugging Face. They don't measure repair. Repair is planned separately in
+[`docs/architecture/repair-integration.md`](../docs/architecture/repair-integration.md), and this
+folder is the one place tabstop's benchmarks live. The `tabstop-bench/` folder in the dataset repo is
+a frozen record of the numbers published on the dataset card.
+
+The test split of React A11y Repairs is for evaluation only. It must never become a source of repair
+examples, or any later repair benchmark on it would be measuring recall of its answers. They live
 outside `src/`, are not part of the npm package and add no dependency: they use tabstop's own
 build (`dist/`) and the dev dependencies (esbuild, React) that the tests already install.
 
@@ -22,7 +29,7 @@ copy in `bench/out/`, and writes a JSON report there with one row per record. Op
 | Option | Meaning |
 |---|---|
 | `--mode dom\|browser` | DOM mode needs no browser. Browser mode renders in Chromium and uses press-keys |
-| `--revision <rev>` | Branch, tag or commit of the dataset repo. Default `main` |
+| `--revision <rev>` | Tag or commit of the dataset repo. React A11y Repairs defaults to the `v1.0` tag; the WCAG pairs default to `main`. Each report records the exact commit the Hub served |
 | `--data <folder>` | Read the same files from a local folder instead of the Hub |
 | `--limit <n>` | Only the first n records |
 | `--split test\|train\|all` | React A11y Repairs only. Default `test` |
@@ -35,6 +42,14 @@ copy in `bench/out/`, and writes a JSON report there with one row per record. Op
 - **Corrected version still flagged:** the corrected version has a critical or serious issue.
   The datasets' authors verified that their corrected versions pass axe-core and their own
   tests, so these are candidates for false positives, to be looked at one by one.
+
+## Rule-to-pattern map
+
+The React A11y Repairs report has a `patterns` object: for each of the 107 bug patterns, the rules
+that fired on its buggy versions and not on its fixed ones, and how many of its variants were caught.
+`pattern_coverage` sums it up. In DOM mode on v1.0, tabstop 0.3.2 caught at least one variant in 44
+of 107 patterns and every variant in 31. This is the observed starting point for the taxonomy map in
+milestone M1 of the repair-integration plan.
 
 ## Datasets
 

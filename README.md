@@ -776,8 +776,9 @@ React A11y Repairs, tabstop 0.3.2, all 535 records:
 | axe-core and a keyboard test | 103 of 127 | 101 of 124 |
 | only by using the component | 12 of 333 | 21 of 330 |
 
-Browser mode scored 529 records (6 failed to load); in that run 52 fixed versions still had a
-critical or serious finding, which are worth checking as possible false positives. DOM mode
+The browser-mode run scored 529 records; the other 6 returned an error and were left out. It was
+made before 6 records were corrected for the dataset's v1.0 release, and in it 52 fixed versions
+still had a critical or serious finding, which are worth checking as possible false positives. DOM mode
 renders each component to static HTML, so nothing it finds depends on a click or key press.
 These numbers measure tabstop on this dataset only, not whether any page conforms to a standard.
 

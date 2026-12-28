@@ -2,7 +2,10 @@
 // 535 React components, each with a buggy and a fixed version whose bug was verified with axe-core and keyboard tests.
 //
 //   npm run build && node bench/react-a11y-repairs.mjs [--mode dom|browser] [--split test|train|all]
-//        [--revision main] [--data <folder with data/*.jsonl>] [--limit N] [--out bench/out]
+//        [--revision v1.0] [--data <folder with data/*.jsonl>] [--limit N] [--out bench/out]
+//
+// This measures detection: whether tabstop reports each bug. It does not measure repair. The test split is for
+// evaluation only and must never be used as a source of repair examples (docs/architecture/repair-integration.md §2.5).
 //
 // dom (default): renders each demo to static HTML with react-dom/server and audits it with tabstop's DOM engine.
 //   No effects, clicks or key presses happen, so bugs that only show when the component is used cannot be seen.
@@ -19,6 +22,9 @@ import { createRequire } from "node:module";
 import { transformSync, buildSync } from "esbuild";
 import { args, loadJsonl, pct, serious, rules } from "./data.mjs";
 
+// Pinned, never a moving branch (docs/architecture/repair-integration.md §2.6). The report records the exact commit.
+export const DATASET_REVISION = "v1.0";
+
 const opt = args();
 const mode = opt.mode ?? "dom";
 const split = opt.split ?? "test";
@@ -26,7 +32,7 @@ const outDir = opt.out ?? "bench/out";
 if (!["dom", "browser"].includes(mode)) throw new Error("--mode must be dom or browser");
 
 const files = split === "all" ? ["data/train.jsonl", "data/test.jsonl"] : [`data/${split}.jsonl`];
-let records = await loadJsonl({ repo: "Akshayjp11/react-a11y-repairs", revision: opt.revision, files, dir: opt.data, cache: join(outDir, "react-a11y-repairs") });
+let { rows: records, commit } = await loadJsonl({ repo: "Akshayjp11/react-a11y-repairs", revision: opt.revision ?? DATASET_REVISION, files, dir: opt.data, cache: join(outDir, "react-a11y-repairs") });
 if (opt.limit) records = records.slice(0, Number(opt.limit));
 
 const { auditHtml } = await import("../dist/engine.js");
@@ -122,10 +128,23 @@ for (const [r, { buggy, fixed, error }] of results) {
 }
 for (const g of Object.values(groups)) { g.caught_pct = pct(g.caught, g.records); g.fixed_still_flagged_pct = pct(g.fixed_still_flagged, g.records); }
 
+// Rule-to-pattern map: for each bug pattern, which rules told its buggy versions apart from the fixed ones, and how
+// many of its variants were caught. This is the observed seed for the taxonomy map in the repair-integration plan (M1).
+const patterns = {};
+for (const r of perRecord) {
+  if (r.error) continue;
+  const p = (patterns[r.pattern] ??= { category: r.category, detected_by: r.detected_by, variants: 0, caught: 0, rules: {} });
+  p.variants++; p.caught += r.caught;
+  for (const x of r.rules_only_on_buggy) p.rules[x] = (p.rules[x] ?? 0) + 1;
+}
+const patternList = Object.values(patterns);
+const coverage = { patterns: patternList.length, some_variant_caught: patternList.filter((p) => p.caught > 0).length, every_variant_caught: patternList.filter((p) => p.caught === p.variants).length };
+
 await mkdir(outDir, { recursive: true });
 const { VERSION } = await import("../dist/engine.js");
 const file = join(outDir, `react-a11y-repairs-${mode}-${split}.json`);
-await writeFile(file, JSON.stringify({ dataset: "Akshayjp11/react-a11y-repairs", revision: opt.data ? `local:${opt.data}` : (opt.revision ?? "main"), tabstop: VERSION, mode, split, records_scored: perRecord.length - errors, records_with_errors: errors, groups, rules_that_caught: ruleCounts, per_record: perRecord }, null, 1));
+await writeFile(file, JSON.stringify({ dataset: "Akshayjp11/react-a11y-repairs", revision: opt.data ? `local:${opt.data}` : (opt.revision ?? DATASET_REVISION), commit, tabstop: VERSION, mode, split, records_scored: perRecord.length - errors, records_with_errors: errors, groups, pattern_coverage: coverage, rules_that_caught: ruleCounts, patterns, per_record: perRecord }, null, 1));
 console.log(`tabstop ${VERSION}, ${mode} mode, ${split} split: scored ${perRecord.length - errors} records (${errors} with errors)`);
 for (const [k, g] of Object.entries(groups).sort()) console.log(`${k.padEnd(30)} caught ${String(g.caught).padStart(3)}/${String(g.records).padEnd(3)} (${g.caught_pct}%)  fixed still flagged ${g.fixed_still_flagged} (${g.fixed_still_flagged_pct}%)`);
+console.log(`patterns: some variant caught in ${coverage.some_variant_caught} of ${coverage.patterns}, every variant caught in ${coverage.every_variant_caught}`);
 console.log(`wrote ${file}`);

@@ -11,6 +11,7 @@
 // The dataset's `detection` column says how its authors found each failure: axe, axe-review, custom (a scripted browser
 // check) or manual (nothing automated found it). Results are grouped by it, so a low number for manual is expected.
 // These are measurements of tabstop against one dataset, not a statement about conformance with any standard.
+// Pass --revision <commit> to pin the dataset; the report records the commit the Hub served either way.
 import { createServer } from "node:http";
 import { writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -20,7 +21,7 @@ const opt = args();
 const mode = opt.mode ?? "dom";
 const outDir = opt.out ?? "bench/out";
 if (!["dom", "browser"].includes(mode)) throw new Error("--mode must be dom or browser");
-let pairs = await loadJsonl({ repo: "VeduisWeb/wcag-2-2-html-fail-pass-pairs", revision: opt.revision, files: ["data/pairs.jsonl"], dir: opt.data, cache: join(outDir, "wcag-pairs") });
+let { rows: pairs, commit } = await loadJsonl({ repo: "VeduisWeb/wcag-2-2-html-fail-pass-pairs", revision: opt.revision ?? "main", files: ["data/pairs.jsonl"], dir: opt.data, cache: join(outDir, "wcag-pairs") });
 if (opt.limit) pairs = pairs.slice(0, Number(opt.limit));
 
 // As the dataset card describes: a snippet goes inside <main> under an <h1> in a minimal page with lang="en" and a title,
@@ -68,7 +69,7 @@ for (const g of Object.values(groups)) { g.caught_pct = pct(g.caught, g.pairs); 
 
 await mkdir(outDir, { recursive: true });
 const file = join(outDir, `wcag-pairs-${mode}.json`);
-await writeFile(file, JSON.stringify({ dataset: "VeduisWeb/wcag-2-2-html-fail-pass-pairs", license: "CC BY 4.0, by Veduis", revision: opt.data ? `local:${opt.data}` : (opt.revision ?? "main"), tabstop: VERSION, mode, pairs_scored: perPair.length - errors, pairs_with_errors: errors, groups, rules_that_caught: ruleCounts, per_pair: perPair }, null, 1));
+await writeFile(file, JSON.stringify({ dataset: "VeduisWeb/wcag-2-2-html-fail-pass-pairs", license: "CC BY 4.0, by Veduis", revision: opt.data ? `local:${opt.data}` : (opt.revision ?? "main"), commit, tabstop: VERSION, mode, pairs_scored: perPair.length - errors, pairs_with_errors: errors, groups, rules_that_caught: ruleCounts, per_pair: perPair }, null, 1));
 console.log(`tabstop ${VERSION}, ${mode} mode: scored ${perPair.length - errors} pairs (${errors} with errors)`);
 for (const [k, g] of Object.entries(groups).sort()) console.log(`${k.padEnd(22)} caught ${String(g.caught).padStart(2)}/${String(g.pairs).padEnd(2)} (${g.caught_pct}%)  named rule ${g.expected_rule_reported}  corrected still flagged ${g.pass_still_flagged} (${g.pass_still_flagged_pct}%)`);
 console.log(`wrote ${file}`);
