@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- `bench/`: `npm run bench:repairs` and `npm run bench:wcag-pairs` measure detection on the React A11y
+  Repairs dataset (v1.0) and on Veduis's WCAG 2.2 fail/pass pairs.
+
+### Fixed
+
+- GitHub Action: comparing pages with the base commit on a pull request aborted Node with
+  `uv__close: Assertion 'fd > STDERR_FILENO' failed`. Reading the token closed standard input, and the
+  next git pipe was given descriptor 0. /dev/null now takes it.
+
 ## 0.3.2 (2026-12-27)
 
 ### Changed
