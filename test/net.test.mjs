@@ -19,6 +19,9 @@ async function serve(handler, host = "127.0.0.1") {
 }
 after(() => servers.forEach(s => { s.closeAllConnections(); s.close(); }));
 const html = (res, body = "<title>ok</title>", headers = {}) => { res.writeHead(200, { "content-type": "text/html", ...headers }); res.end(body); };
+// Request data echoed back for a test to read: escaped in an HTML page, or sent as plain text.
+const escapeHtml = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const text = (res, body) => { res.writeHead(200, { "content-type": "text/plain" }); res.end(body); };
 const guarded = { allowPrivateNetwork: false };
 // Stand-in policy so the guarded path can be exercised against a local server: only 127.0.0.1 counts as public.
 const only127001 = ip => ip === "127.0.0.1";
@@ -87,7 +90,7 @@ test("fetchPage: schemes, credentials, status, redirects, content type", async (
     if (q.url === "/file") return r.writeHead(302, { location: "file:///etc/passwd" }).end();
     if (q.url === "/pdf") return r.writeHead(200, { "content-type": "application/pdf" }).end("%PDF");
     if (q.url === "/404") return r.writeHead(404).end("no");
-    html(r, q.headers["user-agent"]);
+    html(r, escapeHtml(q.headers["user-agent"]));
   });
   for (const u of ["file:///etc/passwd", "ftp://x/", "data:text/html,x", "javascript:1"]) await assert.rejects(fetchPage(u), /http/i, u);
   await assert.rejects(fetchPage("nonsense"), /Invalid URL/);
@@ -161,7 +164,7 @@ test("guard proxy blocks non-public targets for HTTP and CONNECT", async () => {
 });
 
 test("guard proxy forwards allowed HTTP and CONNECT, and applies the guard per hop", async () => {
-  const s = await serve((q, r) => html(r, `${q.method} ${q.url} ${q.headers.host} pc=${q.headers["proxy-connection"]}`));
+  const s = await serve((q, r) => text(r, `${q.method} ${q.url} ${q.headers.host} pc=${q.headers["proxy-connection"]}`));
   const p = await createNetwork({ isAllowed: only127001, lookup: async h => [{ address: h === "good.test" ? "127.0.0.1" : "127.0.0.2", family: 4 }] }).startGuardProxy();
   const port = s.address().port;
   try {

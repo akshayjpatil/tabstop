@@ -235,7 +235,12 @@ export function createNetwork(deps: NetworkDeps = {}) {
           try { res.writeHead(upRes.statusCode ?? 502, endToEnd(upRes.headers)); } catch { upRes.destroy(); return fail(502, "Bad upstream response"); }
           pipeline(upRes, res, () => {});
         };
-        const up = via ? http.request({ ...sent, ...via, path: url.href }, answer) : http.request(url, { ...sent, ...checked }, answer);
+        // Without an upstream proxy, the connection is opened the way a CONNECT tunnel's is: to the URL's host and port,
+        // through the guard's lookup, with no agent (an agent would ignore createConnection). The request then only
+        // carries the path, on the socket the guard allowed.
+        const connect = () => net.connect({ host: url.hostname.replace(/^\[|\]$/g, ""), port: Number(url.port || 80), ...checked });
+        const up = via ? http.request({ ...sent, ...via, path: url.href }, answer)
+          : http.request({ ...sent, agent: undefined, path: `${url.pathname}${url.search}`, createConnection: connect }, answer);
         up.on("timeout", () => up.destroy(new Error("Upstream timed out")));
         up.on("error", e => fail(statusFor(e), e.message));
         res.on("close", () => up.destroy());
