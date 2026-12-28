@@ -35,6 +35,13 @@ copy in `bench/out/`, and writes a JSON report there with one row per record. Op
 | `--split test\|train\|all` | React A11y Repairs only. Default `test` |
 | `--out <folder>` | Where the report goes. Default `bench/out` |
 
+DOM mode renders the React A11y Repairs records by evaluating their component and demo code in
+Node. It checks the SHA-256 of the pinned `v1.0` files before rendering and stops if the files
+differ. A different revision or a local `--data` folder requires the explicit `--trust-code`
+option because that code runs with the benchmark process's privileges. Use `--mode browser` to
+evaluate React code inside Chromium instead. WCAG pairs contain HTML snippets and do not execute
+dataset JavaScript in Node.
+
 ## How a record is scored
 
 - **Caught:** tabstop reports a rule on the broken version that it does not report on the

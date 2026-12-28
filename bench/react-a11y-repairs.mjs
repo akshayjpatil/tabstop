@@ -32,8 +32,22 @@ const outDir = opt.out ?? "bench/out";
 if (!["dom", "browser"].includes(mode)) throw new Error("--mode must be dom or browser");
 
 const files = split === "all" ? ["data/train.jsonl", "data/test.jsonl"] : [`data/${split}.jsonl`];
-let { rows: records, commit } = await loadJsonl({ repo: "Akshayjp11/react-a11y-repairs", revision: opt.revision ?? DATASET_REVISION, files, dir: opt.data, cache: join(outDir, "react-a11y-repairs") });
+const { rows: loadedRecords, commit, hashes } = await loadJsonl({ repo: "Akshayjp11/react-a11y-repairs", revision: opt.revision ?? DATASET_REVISION, files, dir: opt.data, cache: join(outDir, "react-a11y-repairs") });
+let records = loadedRecords;
 if (opt.limit) records = records.slice(0, Number(opt.limit));
+
+// DOM mode evaluates dataset code in Node. Only run the pinned v1.0 files by default, and verify their bytes first.
+// Other revisions and local copies need an explicit trust decision. Browser mode evaluates code inside Chromium.
+if (mode === "dom" && !opt["trust-code"]) {
+  const trusted = !opt.data && (!opt.revision || opt.revision === DATASET_REVISION);
+  const expected = {
+    "data/train.jsonl": "0d989e8d6c8527a5b1e3594c9f3c44cb21f8f7c388530cd14684e8787fbc9749",
+    "data/test.jsonl": "2abb17d8ef02f846187362a03ef07b50b033ee6fde8d0ef42ad81aa8c4091464",
+  };
+  if (!trusted || files.some((file) => hashes[file] !== expected[file])) {
+    throw new Error("DOM mode executes React dataset code in Node. Only the verified v1.0 files are trusted by default; pass --trust-code only for data you trust, or use --mode browser.");
+  }
+}
 
 const { auditHtml } = await import("../dist/engine.js");
 const require = createRequire(import.meta.url);
@@ -96,8 +110,9 @@ if (mode === "dom") {
   });
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const session = await openBrowser(false);
+  let session;
   try {
+    session = await openBrowser(false);
     for (const r of records) {
       const row = { id: r.id };
       for (const version of ["buggy", "fixed"]) {
@@ -107,7 +122,7 @@ if (mode === "dom") {
       results.push([r, row]);
       if (results.length % 25 === 0) console.error(`${results.length}/${records.length}`);
     }
-  } finally { await session.close(); server.close(); }
+  } finally { await session?.close(); server.close(); }
 }
 
 const groups = {}, perRecord = [], ruleCounts = {};

@@ -41,9 +41,10 @@ else {
   const pages = new Map();
   const server = createServer((req, res) => { const body = pages.get(new URL(req.url, "http://x").pathname); res.writeHead(body ? 200 : 404, { "content-type": "text/html; charset=utf-8" }).end(body ?? ""); });
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
-  const session = await openBrowser(false);
-  audit = (html, target) => { pages.set(`/${target}.html`, html); return session.audit(`http://127.0.0.1:${server.address().port}/${target}.html`, { mode: "browser", pressKeys: true }); };
-  done = async () => { await session.close(); server.close(); };
+  let session;
+  audit = async (html, target) => { if (!session) throw new Error("Browser session is not available"); pages.set(`/${target}.html`, html); return session.audit(`http://127.0.0.1:${server.address().port}/${target}.html`, { mode: "browser", pressKeys: true }); };
+  done = async () => { await session?.close(); server.close(); };
+  try { session = await openBrowser(false); } catch (error) { await done(); throw error; }
 }
 
 const perPair = [], groups = {}, ruleCounts = {};

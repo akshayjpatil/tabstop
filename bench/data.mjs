@@ -2,6 +2,7 @@
 // Hugging Face serves a dataset's files at /datasets/<repo>/resolve/<revision>/<path> without a sign-in when the repo is public.
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 
 export function args(argv = process.argv.slice(2)) {
   const out = { _: [] };
@@ -20,6 +21,7 @@ export function args(argv = process.argv.slice(2)) {
  *  Returns the rows and the commit the Hub resolved `revision` to, so a report always names the exact data it used. */
 export async function loadJsonl({ repo, revision, files, dir, cache }) {
   const rows = [];
+  const hashes = {};
   let commit = dir ? `local:${dir}` : null;
   for (const file of files) {
     let text;
@@ -32,9 +34,10 @@ export async function loadJsonl({ repo, revision, files, dir, cache }) {
       commit = res.headers.get("x-repo-commit") ?? commit;
       if (cache) { await mkdir(join(cache, file, ".."), { recursive: true }); await writeFile(join(cache, file), text); }
     }
+    hashes[file] = createHash("sha256").update(text).digest("hex");
     for (const line of text.split("\n")) if (line.trim()) rows.push({ ...JSON.parse(line), __file: file });
   }
-  return { rows, commit: commit ?? revision };
+  return { rows, commit: commit ?? revision, hashes };
 }
 
 export const pct = (a, b) => (b ? Math.round((1000 * a) / b) / 10 : null);
