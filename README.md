@@ -759,6 +759,34 @@ This repo runs its tests and audits its own fixture in
 
 See [`CHANGELOG.md`](CHANGELOG.md) for what each version added.
 
+## Benchmarks
+
+[`bench/`](bench/README.md) measures tabstop against public accessibility datasets on Hugging
+Face: [React A11y Repairs](https://huggingface.co/datasets/Akshayjp11/react-a11y-repairs), 535
+React components with a verified bug and fix each, and Veduis's
+[WCAG 2.2 fail and pass pairs](https://huggingface.co/datasets/VeduisWeb/wcag-2-2-html-fail-pass-pairs).
+A broken version counts as caught when tabstop reports a rule on it that it does not report on
+the fixed one.
+
+React A11y Repairs, tabstop 0.3.2, all 535 records:
+
+| How the dataset's authors found the bug | DOM mode | Browser mode (Chrome) |
+|---|---|---|
+| axe-core alone | 67 of 75 | 67 of 75 |
+| axe-core and a keyboard test | 103 of 127 | 101 of 124 |
+| only by using the component | 12 of 333 | 21 of 330 |
+
+Browser mode scored 529 records (6 failed to load); in that run 52 fixed versions still had a
+critical or serious finding, which are worth checking as possible false positives. DOM mode
+renders each component to static HTML, so nothing it finds depends on a click or key press.
+These numbers measure tabstop on this dataset only, not whether any page conforms to a standard.
+
+```bash
+npm run build && npm run bench:repairs -- --split all
+TABSTOP_CHROMIUM_PATH=/path/to/chrome npm run bench:repairs -- --mode browser --split all
+npm run bench:wcag-pairs
+```
+
 ## Development
 
 ```bash

@@ -16,4 +16,9 @@ Review checklist, in order:
 4. Tests: npm test green, new behavior covered, fixtures updated both ways.
 5. Report quality: severity, WCAG criterion, selector, concrete fix present
    for every new finding type.
-Approve only when all five pass. Be specific: file, line, and the fix.
+6. Benchmarks: for a change to detection, does the PR show bench/ results
+   before and after? Any record whose corrected version became flagged is a
+   possible false positive: open it and check it like item 1. Benchmark
+   numbers in docs must say which dataset, version and mode they come from,
+   and must never be worded as conformance.
+Approve only when all six pass. Be specific: file, line, and the fix.

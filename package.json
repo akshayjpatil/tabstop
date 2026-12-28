@@ -60,6 +60,8 @@
     "demo": "npm run build && node dist/cli.js audit test/fixtures/inaccessible.html; true",
     "bundle:mcpb": "node scripts/build-mcpb.mjs",
     "check:manifests": "node scripts/check-manifests.mjs",
+    "bench:repairs": "node bench/react-a11y-repairs.mjs",
+    "bench:wcag-pairs": "node bench/wcag-pairs.mjs",
     "prepublishOnly": "npm test"
   },
   "publishConfig": {

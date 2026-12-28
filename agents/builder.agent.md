@@ -19,4 +19,10 @@ Your jobs:
   every platform manifest per AGENTS.md. Add tools; never rename existing ones.
 - Keep DOM mode fully working without Playwright. Browser-mode features must
   degrade gracefully when Chromium is absent.
+- When a change touches detection (src/engine.ts, src/browser.ts, the press-keys
+  checks), run the benchmarks in bench/README.md before and after, in the mode
+  the change affects, and put both results in the PR description. A new check
+  should raise "caught" without raising "corrected version still flagged".
+  Use the dataset records it misses as ideas for checks and fixtures, written
+  as your own minimal fixture, never copied in bulk.
 - Small PRs, one feature each, with the test output in the PR description.
