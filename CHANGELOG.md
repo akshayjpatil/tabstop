@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- GitHub Action: comparing pages with the base commit on a pull request aborted Node with
+  `uv__close: Assertion 'fd > STDERR_FILENO' failed`. Reading the token closed standard input, and the
+  next git pipe was given descriptor 0. /dev/null now takes it.
+- Markdown tables: a selector with an escaped backslash right before a pipe, such as `a\\|b`, now keeps its
+  meaning. The pipe used to be read as escaped and turned into `\7c`, which changed the selector shown.
+
 ## 0.3.2 (2026-12-27)
 
 ### Changed

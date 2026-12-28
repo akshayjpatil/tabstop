@@ -337,12 +337,12 @@ browserTest("the action compares each page with its base version and writes the 
 });
 
 browserTest("a page under review cannot read dotfiles such as .git/config from the served checkout", async () => {
-  const probe = `<!doctype html><html lang="en"><head><title>T</title></head><body><main><h1>T</h1><button id="b">blocked</button>
-    <script>const x = new XMLHttpRequest(); x.open("GET", "/.git/config", false); x.send(); if (x.status === 200) b.textContent = "leaked";</script></main></body></html>`;
-  await writeFile(join(repo, "probe.html"), probe.replace(/<script>[^]*<\/script>/, ""));
+  const probe = (script = "") => `<!doctype html><html lang="en"><head><title>T</title></head><body><main><h1>T</h1><button id="b">blocked</button>
+    ${script}</main></body></html>`;
+  await writeFile(join(repo, "probe.html"), probe());
   git("add", "probe.html"); git("commit", "-qm", "probe");
   const sha = git("rev-parse", "HEAD");
-  await writeFile(join(repo, "probe.html"), probe);
+  await writeFile(join(repo, "probe.html"), probe(`<script>const x = new XMLHttpRequest(); x.open("GET", "/.git/config", false); x.send(); if (x.status === 200) b.textContent = "leaked";</script>`));
   const r = await action({ INPUT_PAGES: "probe.html", INPUT_BASE: sha });
   assert.doesNotMatch(r.out, /leaked/);
   assert.equal(r.code, 0, r.out + r.err);
