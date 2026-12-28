@@ -3,8 +3,9 @@
 Status: discovery only (M0). No application code was changed for this document.
 Date: 2026-12-28. Tabstop inspected at `main` `1cc27ee` (v0.3.2).
 Dataset: `Akshayjp11/react-a11y-repairs`, reviewed 2026-12-28 at revision `e97dda7`. That commit is
-superseded by the v1.0 card update, which leaves the data files unchanged; integration pins the `v1.0`
-tag and records the exact commit (see §2.6).
+superseded by v1.0, which updates the card and restyles the component code (exports, arrow
+functions, named props types) with every check and the detection baseline unchanged; integration
+pins the `v1.0` tag and records the exact commit (see §2.6).
 
 ## 1. What exists today
 
@@ -111,7 +112,8 @@ before 6 records were corrected): caught 168/199 (84%) of axe-flagged group,
 18/330 (5.5%) of interaction group. Downloads 0, likes 1 at review: no
 adoption evidence yet, and none should be claimed.
 
-Update for dataset v1.0 (card and LICENSE, data files unchanged):
+Update for dataset v1.0 (card, LICENSE, and code style varied across records; every record
+rebuilt and still passing):
 
 - Standalone `LICENSE` (MIT) added.
 - 529 vs 535 explained: 6 named records returned an error in the Chrome run
