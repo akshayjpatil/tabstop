@@ -196,6 +196,20 @@ test("the action hands the token over on standard input, leaving it in no proces
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test("after reading the token from standard input, the action can still run git and other child processes", async () => {
+  // Closing descriptor 0 left it free for the next pipe, and Node aborts when it closes a pipe on 0, 1 or 2.
+  const script = `import { takeToken } from ${JSON.stringify(pathToFileURL(join(cwd, "scripts/comment.mjs")).href)};
+import { execFileSync } from "node:child_process";
+const token = takeToken(process.env);
+execFileSync("git", ["--version"], { stdio: ["ignore", "pipe", "pipe"] });
+console.log(token === ${JSON.stringify(TOKEN)} ? "ok" : "wrong token");`;
+  const out = await new Promise((done, fail) => {
+    const child = execFile(process.execPath, ["--input-type=module", "-e", script], { env: { PATH: process.env.PATH, TABSTOP_TOKEN_STDIN: "1" } }, (e, stdout, stderr) => (e ? fail(new Error(`${e.message}\n${stderr}`)) : done(stdout)));
+    child.stdin.end(`${TOKEN}\n`);
+  });
+  assert.equal(out.trim(), "ok");
+});
+
 // ---------------------------------------------------------------- what the comment says
 
 const stop = (name, extra = {}) => ({ tag: "a", role: "link", name, selector: `#${name}`, tabindex: null, focusVisible: true, ...extra });
