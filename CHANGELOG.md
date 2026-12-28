@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- Markdown tables: a selector with an escaped backslash right before a pipe, such as `a\\|b`, now keeps its
+  meaning. The pipe used to be read as escaped and turned into `\7c`, which changed the selector shown.
+
 ## 0.3.2 (2026-12-27)
 
 ### Changed

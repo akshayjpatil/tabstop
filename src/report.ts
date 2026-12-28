@@ -22,8 +22,10 @@ export function code(s: string): string {
   return longest ? `${fence} ${text} ${fence}` : `${fence}${text || " "}${fence}`;
 }
 
-/** Tables split on pipes even inside code. An already escaped pipe becomes the equivalent CSS hex escape. */
-export const tableCode = (s: string) => code(s.replace(/\\\|/g, "\\7c ").replace(/\|/g, "\\|"));
+/** Tables split on pipes even inside code. The text is read as CSS, one escape at a time, so a backslash is never
+ *  split from what it escapes: an escaped pipe becomes the equivalent CSS hex escape, any other escape stays as it is,
+ *  and a bare pipe is escaped for the table. */
+export const tableCode = (s: string) => code(s.replace(/\\[^]|\|/g, m => (m === "|" ? "\\|" : m === "\\|" ? "\\7c " : m)));
 
 /** The state a page was checked in, as the end of "Checked ...". */
 export function describeSetup({ device, viewport, waitFor, click = [], pressKeys }: PageSetup): string {
