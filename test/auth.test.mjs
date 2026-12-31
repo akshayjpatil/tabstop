@@ -257,7 +257,7 @@ async function start(env) {
 }
 
 test("start-up: refuses to face other machines without authentication", async () => {
-  const token = randomBytes(32).toString("base64"), hashed = `ci:${sha(token)}`;
+  const token = randomBytes(32).toString("base64url"), hashed = `ci:${sha(token)}`;
   for (const [env, why] of [[{ TABSTOP_HOST: "0.0.0.0" }, /refusing to listen on 0\.0\.0\.0 without authentication.*TABSTOP_ALLOW_UNAUTHENTICATED=1/], [{ TABSTOP_HOST: "::", TABSTOP_ALLOW_UNAUTHENTICATED: "0" }, /refusing/],
     [{ TABSTOP_HOST: "0.0.0.0", TABSTOP_ALLOW_UNAUTHENTICATED: "1", TABSTOP_OAUTH_ISSUER: "https://id.example" }, /TABSTOP_OAUTH_RESOURCE/], [{ TABSTOP_ACCESS_TOKENS: token }, /not name:sha256hex/], [{ TABSTOP_TRUSTED_PROXY_HOPS: "yes" }, /whole number/]]) {
     const s = await start(env);

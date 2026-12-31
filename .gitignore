@@ -3,3 +3,4 @@ dist/
 *.mcpb
 .DS_Store
 .claude/settings.local.json
+bench/out/

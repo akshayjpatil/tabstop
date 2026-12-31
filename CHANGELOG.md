@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `bench/`: `npm run bench:repairs` and `npm run bench:wcag-pairs` measure detection on the React A11y
+  Repairs dataset (v1.0) and on Veduis's WCAG 2.2 fail/pass pairs.
+
 ### Fixed
 
 - GitHub Action: comparing pages with the base commit on a pull request aborted Node with

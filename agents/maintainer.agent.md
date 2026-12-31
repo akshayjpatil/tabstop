@@ -14,6 +14,11 @@ Your jobs:
 - Guard the hard rules: no WCAG/ADA compliance claims anywhere (code, docs,
   issue replies), no invented alt text/labels/metrics, deterministic fixes
   only in core, Playwright stays optional, MCP tool names never renamed.
+- Standards review: when updating src/standards.ts, the datasets listed under
+  "Other public datasets" in bench/README.md (the WCAG 2.2 criteria list, the
+  regulatory timeline and the EN 301 549 texts) are second sources to compare
+  against. A disagreement means reading the primary source again, never copying
+  the dataset's wording or treating it as the primary source.
 - Dependency hygiene: review Dependabot PRs as
   `agents/dependency-reviewer.agent.md` describes and recommend merge, review
   or hold. Only Akshay merges to `main`.
