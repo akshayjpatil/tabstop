@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- Nested tab panels: controls that Tab cannot reach were passed over when the tab panel around them was itself a
+  tab stop (`tabindex="0"`), an inner tablist included. Where the panels are inside the tablist, as in an
+  accordion, a reachable control in a panel no longer hides that the tabs themselves cannot be reached, and
+  mouse-only controls in a panel are reported. A page with these problems can now score lower.
 - GitHub Action: comparing pages with the base commit on a pull request aborted Node with
   `uv__close: Assertion 'fd > STDERR_FILENO' failed`. Reading the token closed standard input, and the
   next git pipe was given descriptor 0. /dev/null now takes it.

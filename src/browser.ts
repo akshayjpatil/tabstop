@@ -45,6 +45,8 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
   const COMPOSITE = '[role="tablist"],[role="menu"],[role="menubar"],[role="radiogroup"],[role="listbox"],[role="grid"],[role="treegrid"],[role="tree"],[role="toolbar"]';
   const COMPOSITE_ITEM = '[role="tab"],[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="radio"],[role="option"],[role="gridcell"],[role="row"],[role="treeitem"]';
   const WIDGET = '[role="button"],[role="link"],[role="checkbox"],[role="switch"],[role="textbox"],[role="searchbox"],[role="slider"],[role="spinbutton"],[role="combobox"]';
+  /** Often a tab stop itself, but it holds content rather than being a control. */
+  const PANEL = '[role="tabpanel"]';
   type Box = { left: number; top: number; right: number; bottom: number };
   /** "quiet" has a click listener but no sign that a mouse user would see a control. */
   type Candidate = { el: Element; kind: "widget" | "click" | "quiet" | "composite" | "removed" | "skipped"; strong: boolean };
@@ -495,16 +497,28 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
     const hit = deepElementFromPoint(x, y);
     return !!hit && composedContains(el, hit);
   }
+  const isTablist = (el: Element) => $(el).matches('[role="tablist"]');
+  /** The composite widget that manages focus for this element. Tabs do not manage what is in their panels, even where the
+   *  panels are inside the tablist, and that can be another tablist. */
+  function compositeOf(el: Element): Element | null {
+    let inPanel = false;
+    return closestComposed(el, e => { inPanel ||= $(e).matches(PANEL); return $(e).matches(COMPOSITE) && !(inPanel && isTablist(e)); });
+  }
+  /** True if a stop is inside the composite. `holders` are the ancestors of all stops. Stops in the panels of a tablist are not its tabs. */
+  function holdsStop(el: Element, stops: Set<Element>, holders: Set<Element>): boolean {
+    if (!holders.has(el) || !isTablist(el) || !$(el).querySelector(PANEL)) return holders.has(el);
+    return [...stops].some(s => closestComposed(s, e => e === el || $(e).matches(PANEL)) === el);
+  }
   /** `tabbable` and `holders` are every tabbable element and all of their ancestors, found once for the whole page. */
   function classify(el: Element, tabbable: Set<Element>, holders: Set<Element>): Candidate | null {
     const clicks = hasClickHandler(el), pressed = listeners.get(el);
     if (!clicks && !pressed && !$(el).matches([NATIVE, WIDGET, COMPOSITE, COMPOSITE_ITEM].join())) return null;
     if ($(el).matches('iframe,:disabled,[aria-disabled="true"]') || !isVisible(el) || $(el).closest('[inert],[aria-hidden="true"]')) return null;
     const native = isNative(el);
-    const composite = closestComposed(el, e => $(e).matches(COMPOSITE));
+    const composite = compositeOf(el);
     if (composite || $(el).matches(COMPOSITE_ITEM)) {
       const id = $(el).id && CSS.escape($(el).id);
-      const handled = composite !== el || tabbable.has(el) || holders.has(el) || $(el).closest("[aria-activedescendant]") ||
+      const handled = composite !== el || tabbable.has(el) || holdsStop(el, tabbable, holders) || $(el).closest("[aria-activedescendant]") ||
         (id && $(document).querySelector(`[aria-controls~="${id}"],[aria-owns~="${id}"]`)) || !$(el).querySelector(COMPOSITE_ITEM);
       return handled ? null : { el, kind: "composite", strong: false };
     }
@@ -512,7 +526,7 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
       const control = (native && !$(el).matches('[type="radio"]')) || $(el).matches(WIDGET);
       return control ? { el, kind: "skipped", strong: true } : null;
     }
-    if (holders.has(el) || closestComposed(composedParent(el), e => tabbable.has(e))) return null;
+    if (holders.has(el) || closestComposed(composedParent(el), e => tabbable.has(e) && !$(e).matches(PANEL))) return null;
     if ($(el).matches('a[href],button,[role="button"][tabindex],[role="link"][tabindex]')) return { el, kind: "removed", strong: false };
     if (native || $(el).closest("summary")) return null;
     if ($(el).matches(WIDGET)) return isHittable(el) ? { el, kind: "widget", strong: true } : null;
@@ -548,11 +562,11 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
   function unreachable(opts: { complete: boolean }) {
     const started = performance.now();
     const modals = [...deepElements(document)].filter(isModal);
-    // Focusable scroll areas are stops too, but contain controls rather than being one: only real controls count as wrappers.
-    const controls = new Set([...visited].filter(isTabbable)), holders = ancestorsOf(visited);
+    // Focusable scroll areas and tab panels are stops too, but contain controls rather than being one: only real controls count as wrappers.
+    const controls = new Set([...visited].filter(e => isTabbable(e) && !$(e).matches(PANEL))), holders = ancestorsOf(visited);
     const hasEquivalent = reachableEquivalents();
     const isMissed = ({ el, kind }: Candidate) => {
-      if (!$(el).isConnected || visited.has(el) || holders.has(el) || !isVisible(el)) return false;
+      if (!$(el).isConnected || visited.has(el) || (kind === "composite" ? holdsStop(el, visited, holders) : holders.has(el)) || !isVisible(el)) return false;
       if (modals.length && !modals.some(m => composedContains(m, el))) return false;
       if (kind === "skipped") return opts.complete && isTabbable(el);
       return !closestComposed(el, e => controls.has(e)) && (kind !== "removed" || !hasEquivalent(el));
@@ -564,9 +578,9 @@ function installPageHelpers(isExplained: typeof explainedByContext, vagueLink: R
       if (isMissed(c)) missed.push(c);
     }
     const quiet = missed.filter(c => c.kind === "quiet").map(c => c.el);
-    // Report the innermost element when both it and a wrapper are clickable, and the most certain ones first.
+    // Report the innermost element when both it and a wrapper are clickable (a tablist around its panels is no such wrapper), and the most certain ones first.
     const loud = missed.filter(c => c.kind !== "quiet"), wrappers = ancestorsOf(loud.map(c => c.el));
-    const reported = loud.filter(c => !wrappers.has(c.el)).sort((a, b) => Number(b.strong) - Number(a.strong));
+    const reported = loud.filter(c => isTablist(c.el) || !wrappers.has(c.el)).sort((a, b) => Number(b.strong) - Number(a.strong));
     return { finished, total: reported.length, quiet: { total: quiet.length, examples: quiet.slice(0, 3).map(selector) },
       missed: reported.slice(0, MAX_REPORTED).map(({ el, kind, strong }) => ({ kind, strong, selector: selector(el), html: startTag(el),
         tag: $(el).localName, role: $(el).getAttribute("role"), name: simpleName(el), component: componentOf(el) })) };
