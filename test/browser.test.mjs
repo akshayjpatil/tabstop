@@ -16,6 +16,10 @@ const BROKEN = "<h2>Drawer</h2><h5>Deep</h5><button></button><input><a href='/x'
 /** Links without a focus style, beside a clock that ticks every `ms`, and one link that has a style. */
 const clock = ms => page(`<main><h1>x</h1><div id="clock" style="position:fixed;right:20px;top:20px;font:60px monospace"></div>${Array.from({ length: 6 }, (_, i) => `<p><a href="/${i}">Link ${i}</a></p>`).join("")}
   <p><a href="/ok" id="ok">Styled</a></p></main><script>let n = 100000; const tick = () => { clock.textContent = n += 7; }; tick(); setInterval(tick, ${ms});</script>`, "<style>a{outline:none} #ok:focus{outline:3px solid red}</style>");
+/** The same clock, `right` pixels from the edge and starting at `from`. It ticks as focus leaves, as it comes back and 900 ms
+ *  later: how a clock that shows seconds can fall on a busy machine. Its place and digits decide what of it is judged together. */
+const inStep = (right, from) => clock(1e9).replace("n = 100000", `n = ${from}`).replace("right:20px", `right:${right}px`).replace("</body>", `<script>let next; const step = () => { tick(); clearTimeout(next); next = setTimeout(tick, 900); };
+  for (const a of document.querySelectorAll("a")) { a.onblur = step; a.onfocus = step; }</script></body>`);
 /** Pages small enough to read here. Served as /<key>. */
 const PAGES = {
   "hidden-by-link": page(`<div class="drawer">${BROKEN}</div><main><h1>Hi</h1></main>`, '<link rel="stylesheet" href="/drawer.css">'),
@@ -37,9 +41,7 @@ const PAGES = {
     <label><input type="checkbox"> Remind me 1 day before, <input value="1" aria-label="Times"> times</label><label><input type="checkbox" aria-label="Plan 9"> <input value="9" aria-label="Seats"></label>
     <label><input type="checkbox"> Code <input value="s3cret" aria-label="Code"></label><span id="pin">Pin</span><input id="self" value="4321" aria-labelledby="pin self"></main>`),
   "clock-fast": clock(130), "clock-slow": clock(1000),
-  // Ticks as focus leaves, as it comes back and 900 ms later: how a clock that shows seconds can fall on a busy machine.
-  "clock-in-step": clock(1e9).replace("</body>", `<script>let next; const step = () => { tick(); clearTimeout(next); next = setTimeout(tick, 900); };
-    for (const a of document.querySelectorAll("a")) { a.onblur = step; a.onfocus = step; }</script></body>`),
+  "clock-in-step-20": inStep(20, 100000), "clock-in-step-29": inStep(29, 100014),
   "far-indicator": page(`<main><h1>x</h1><button id="b">Go</button><div id="far" style="position:fixed;right:20px;bottom:20px;width:60px;height:60px"></div></main>
     <script>b.onfocus = () => far.style.background = "red"; b.onblur = () => far.style.background = "";</script>`, "<style>button{outline:none}</style>"),
   "once-only": page(`<main><h1>x</h1><button id="b">Go</button><div id="far" style="position:fixed;right:20px;bottom:20px;width:60px;height:60px"></div></main>
@@ -117,8 +119,8 @@ for (const speed of ["fast", "slow"]) browserTest(`a ${speed} clock elsewhere on
   assert.deepEqual(r.tabOrder.map(s => s.focusVisible), [...Array(6).fill(false), true]);
 });
 
-browserTest("a clock that ticks both as focus leaves and as it comes back does not pass for a focus indicator", async () => {
-  const r = await audit("clock-in-step");
+for (const right of [20, 29]) browserTest(`a clock ${right}px from the edge that ticks both as focus leaves and as it comes back does not pass for a focus indicator`, async () => {
+  const r = await audit(`clock-in-step-${right}`);
   assert.deepEqual(r.tabOrder.map(s => s.focusVisible), [...Array(6).fill(false), true]);
 });
 

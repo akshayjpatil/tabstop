@@ -800,8 +800,10 @@ function compareShots(focused: Buffer, blurred: Buffer, blurredAgain: Buffer, re
     const verdicts = new Map([...new Set(tiles)].map(t => [t, isNear(t)]));
     return tiles.filter(t => !verdicts.get(t)).length >= 4;
   };
+  // A digit of a clock that changed twice can look the same again in places, but not all over. So what did not come back tells on what did beside it.
+  const unsteady = e ? new Set([...moving, ...stuckAt]) : moving;
   // Being generous about what surrounds a mover (the other digits of a clock) is safe for changes that prove nothing anyway.
-  return { changed: enough(changedAt, moving, 2), stuck: enough(stuckAt, restless, 6), noisy: noise >= 4 };
+  return { changed: enough(changedAt, unsteady, 2), stuck: enough(stuckAt, restless, 6), noisy: noise >= 4 };
 }
 
 // ---------------------------------------------------------------------------
