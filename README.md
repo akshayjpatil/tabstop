@@ -138,6 +138,9 @@ one element. `--viewport` changes the window size only. These options need a bro
 `tabstop diff` applies them to both versions. If a step cannot be done, the run stops with
 exit code `2`.
 
+tabstop does not press the arrow keys, so of a set of tabs, nested ones included, only the panel on
+screen is walked. Open another with `--click`.
+
 `--device "iPhone 15"` uses the device's size, pixel ratio, touch, mobile layout and user
 agent, with names from Playwright's device list. Chromium renders the page, so this is not
 a test in Safari. Add `--viewport` to change only the size.
@@ -773,6 +776,9 @@ npm run bundle:mcpb                              # build the desktop bundle
 ```
 
 Releases are described in [`PUBLISHING.md`](PUBLISHING.md#releasing-to-npm).
+
+A good first contribution is another nested tabs case. The top of
+[`test/nested-tabs.test.mjs`](test/nested-tabs.test.mjs) explains the pattern and names a case that is still missing.
 
 ## Getting help
 
