@@ -37,6 +37,9 @@ const PAGES = {
     <label><input type="checkbox"> Remind me 1 day before, <input value="1" aria-label="Times"> times</label><label><input type="checkbox" aria-label="Plan 9"> <input value="9" aria-label="Seats"></label>
     <label><input type="checkbox"> Code <input value="s3cret" aria-label="Code"></label><span id="pin">Pin</span><input id="self" value="4321" aria-labelledby="pin self"></main>`),
   "clock-fast": clock(130), "clock-slow": clock(1000),
+  // Ticks as focus leaves, as it comes back and 900 ms later: how a clock that shows seconds can fall on a busy machine.
+  "clock-in-step": clock(1e9).replace("</body>", `<script>let next; const step = () => { tick(); clearTimeout(next); next = setTimeout(tick, 900); };
+    for (const a of document.querySelectorAll("a")) { a.onblur = step; a.onfocus = step; }</script></body>`),
   "far-indicator": page(`<main><h1>x</h1><button id="b">Go</button><div id="far" style="position:fixed;right:20px;bottom:20px;width:60px;height:60px"></div></main>
     <script>b.onfocus = () => far.style.background = "red"; b.onblur = () => far.style.background = "";</script>`, "<style>button{outline:none}</style>"),
   "once-only": page(`<main><h1>x</h1><button id="b">Go</button><div id="far" style="position:fixed;right:20px;bottom:20px;width:60px;height:60px"></div></main>
@@ -111,6 +114,11 @@ browserTest("draws no conclusion when something next to the control keeps moving
 
 for (const speed of ["fast", "slow"]) browserTest(`a ${speed} clock elsewhere on the page does not pass for a focus indicator`, async () => {
   const r = await audit(`clock-${speed}`);
+  assert.deepEqual(r.tabOrder.map(s => s.focusVisible), [...Array(6).fill(false), true]);
+});
+
+browserTest("a clock that ticks both as focus leaves and as it comes back does not pass for a focus indicator", async () => {
+  const r = await audit("clock-in-step");
   assert.deepEqual(r.tabOrder.map(s => s.focusVisible), [...Array(6).fill(false), true]);
 });
 

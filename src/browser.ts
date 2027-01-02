@@ -1112,7 +1112,8 @@ class KeyboardWalk {
         // Something changed, perhaps a clock. See if it comes back with focus, then watch for what moves without any help.
         const again = await this.shoot(all);
         anywhere = compareShots(focused, ...shots, again, undefined, this.restless);
-        const until = Date.now() + (anywhere.stuck ? 1100 : 400); // the longer one is enough for a clock that shows seconds
+        // The longer one is enough for a clock that shows seconds. Where something is known to move, it may just not have moved yet.
+        const until = Date.now() + (anywhere.stuck || this.restless.size ? 1100 : 400);
         while ((anywhere.changed || anywhere.stuck) && Date.now() < until) {
           await new Promise(r => setTimeout(r, 200));
           anywhere = compareShots(focused, ...shots, again, await this.shoot(all), this.restless);
